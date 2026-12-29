@@ -53,14 +53,17 @@ export async function timedAndSequential({page, click, key, fill, until, connect
   assert.equal(await page.evaluate(() => probe.sent.length),count);
 }
 
-export async function binaryTransfer({page, click, download, until, connect, wait}) {
+export async function binaryTransfer({page, click, download, until, connect, painted, wait}) {
   await connect();
   const bytes = Buffer.from(Array.from({length:8205},(_,i) => (i*131)&255));
+  // Keep interception active between picks so Chromium never opens an unhandled dialog.
+  const multiSelect = [];
+  page.on("filechooser", chooser => multiSelect.push(chooser.isMultiple()));
   const pick = async buffer => {
     const selecting = page.waitForEvent("filechooser");
     await click("file");
     await (await selecting).setFiles({name:"传输验证.bin",mimeType:"application/octet-stream",buffer});
-    await wait(400);
+    await painted();
   };
   await pick(bytes);
   assert.deepEqual(await page.evaluate(() => probe.sent), []);
@@ -77,6 +80,7 @@ export async function binaryTransfer({page, click, download, until, connect, wai
   await page.evaluate(() => { probe.sent=[]; probe.delay=110; });
   const large = Buffer.alloc(4096*50, 0x7e);
   await pick(large);
+  assert.deepEqual(multiSelect, [false, false]);
   await click("send");
   await until(() => probe.sent.length >= 2);
   await click("send");
@@ -85,7 +89,7 @@ export async function binaryTransfer({page, click, download, until, connect, wai
   assert.ok(sent >= 2 && sent < 50);
   await wait(500);
   assert.equal(await page.evaluate(() => probe.sent.length),sent);
-  assert.equal((await download("bin")).length, sent*4096);
+  assert.deepEqual(await download("bin"), large.subarray(0, sent*4096));
   await click("connect");
   await until(() => probe.closed === 1);
   assert.ok(await page.evaluate(() => probe.released));

@@ -71,26 +71,29 @@ export async function run(browser, scenario, base) {
   await page.addInitScript(simulateDevice);
   const wait = ms => page.waitForTimeout(ms);
   const until = predicate => page.waitForFunction(predicate);
+  // GPUI hit-tests the last painted canvas. A fixed delay can end before a single frame.
+  const painted = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
   async function ready() {
     await page.waitForSelector("canvas");
     await page.waitForSelector("#loading", { state: "detached" });
-    await wait(300);
+    await painted();
   }
   async function click(target) {
     const [x, y] = Array.isArray(target) ? target : controls[target];
     await page.mouse.click(x, y);
-    await wait(175);
+    await painted();
   }
   async function key(key) {
     await page.keyboard.press(key);
-    await wait(140);
+    await painted();
   }
   async function fill(target, text) {
     await click(target);
     await key("Control+a");
     if (/^\d+$/.test(text)) await page.keyboard.type(text, { delay: 35 });
     else await page.keyboard.insertText(text);
-    await wait(200);
+    await painted();
   }
   async function download(type = "txt") {
     await click("export");
@@ -106,14 +109,14 @@ export async function run(browser, scenario, base) {
   async function connect() {
     const before = await page.evaluate(() => probe.opens.length);
     await click("connect");
-    // Session polls pins on open. Let GPUI paint the enabled controls before the next click.
+    // Session starts polling pins once it has accepted the open event.
     await page.waitForFunction(n => probe.ready > n, before);
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await painted();
   }
   try {
     await page.goto(base);
     await ready();
-    await scenario({ page, ready, click, fill, key, download, log, wait, until, connect });
+    await scenario({ page, ready, painted, click, fill, key, download, log, wait, until, connect });
     assert.deepEqual(errors, []);
     console.log("PASS", scenario.name);
   } catch (error) {

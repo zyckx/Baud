@@ -79,7 +79,7 @@ export async function liveMonitor({ page, click, key, fill, download, log, until
   assert.ok(await page.evaluate(() => probe.released));
 }
 
-export async function portAndLayout({ page, click, key, fill, log, until, connect, wait }) {
+export async function portAndLayout({ page, click, key, fill, log, until, connect, ready, wait }) {
   await fill([75, 232], "9600");
   for (const point of [[126, 300], [68, 342], [255, 300], [218, 368],
     [124, 367], [59, 461], [247, 368], [203, 437]]) await click(point);
@@ -113,8 +113,7 @@ export async function portAndLayout({ page, click, key, fill, log, until, connec
   await click("connect");
   await until(() => probe.closed === 1);
   await page.reload();
-  await page.waitForSelector("#loading", {state:"detached"});
-  await wait(350);
+  await ready();
   await connect();
   assert.equal(await page.evaluate(() => probe.opens[0].baudRate), 9600);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage["serial-gpui.preferences"]).dark), true);
