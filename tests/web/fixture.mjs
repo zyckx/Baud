@@ -16,7 +16,7 @@ export const controls = {
 
 function simulateDevice() {
   const probe = window.probe = {
-    choices: 0, opens: [], sent: [], times: [], signals: [], closed: 0,
+    choices: 0, opens: [], ready: 0, sent: [], times: [], signals: [], closed: 0,
     delay: 0, pinError: false, cancel: false, copy: "",
   };
   const port = {
@@ -38,6 +38,7 @@ function simulateDevice() {
       probe.signals.push(values);
     },
     async getSignals() {
+      probe.ready = probe.opens.length;
       return { clearToSend: true, dataSetReady: false, dataCarrierDetect: true, ringIndicator: false };
     },
     async close() {
@@ -105,8 +106,9 @@ export async function run(browser, scenario, base) {
   async function connect() {
     const before = await page.evaluate(() => probe.opens.length);
     await click("connect");
-    await page.waitForFunction(n => probe.opens.length > n, before);
-    await wait(200);
+    // Session polls pins on open. Let GPUI paint the enabled controls before the next click.
+    await page.waitForFunction(n => probe.ready > n, before);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   try {
     await page.goto(base);
