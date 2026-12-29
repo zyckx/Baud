@@ -1,20 +1,10 @@
-let selected;
-
-const commandsKey = "serial-gpui.commands";
-export function loadCommands() {
-  return localStorage.getItem(commandsKey);
-}
-
-export function saveCommands(value) {
-  localStorage.setItem(commandsKey, value);
-}
-
 export function supported() {
   return Boolean(navigator.serial);
 }
 
 export async function choose() {
   if (!supported()) throw new Error("请用 Chrome 或 Edge 通过 HTTPS 访问");
+  let selected;
   try {
     selected = await navigator.serial.requestPort();
   } catch (error) {
@@ -22,13 +12,12 @@ export async function choose() {
     throw error;
   }
   const { usbVendorId, usbProductId } = selected.getInfo();
-  if (usbVendorId == null || usbProductId == null) return "SerialPort";
+  if (usbVendorId == null || usbProductId == null) return { port: selected, name: "SerialPort" };
   const code = n => n.toString(16).toUpperCase().padStart(4, "0");
-  return "USB " + code(usbVendorId) + ":" + code(usbProductId);
+  return { port: selected, name: "USB " + code(usbVendorId) + ":" + code(usbProductId) };
 }
 
-export async function openPort(baudRate, dataBits, stopBits, parity, flowControl) {
-  const port = selected;
+export async function openPort({ port }, baudRate, dataBits, stopBits, parity, flowControl) {
   await port.open({ baudRate, dataBits, stopBits, parity, flowControl, bufferSize: 65536 });
   return new SerialLink(port);
 }
@@ -49,6 +38,15 @@ export class SerialLink {
     await this.writer.write(bytes);
   }
 
+  async setPin(dtr, level) {
+    await this.port.setSignals(dtr ? { dataTerminalReady: level } : { requestToSend: level });
+  }
+
+  async pins() {
+    const s = await this.port.getSignals();
+    return [s.clearToSend, s.dataSetReady, s.dataCarrierDetect, s.ringIndicator];
+  }
+
   async close() {
     try {
       await this.reader.cancel();
@@ -58,18 +56,4 @@ export class SerialLink {
       await this.port.close();
     }
   }
-}
-
-export function clock() {
-  const now = new Date();
-  return now.toTimeString().slice(0, 8) + "." + String(now.getMilliseconds()).padStart(3, "0");
-}
-
-export function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

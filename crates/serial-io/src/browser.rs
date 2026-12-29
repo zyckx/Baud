@@ -1,4 +1,4 @@
-use super::{Direction, Event, Parity, Receiver, Sender, Settings};
+use super::{Direction, Event, Parity, Pin, Receiver, Request, Sender, Settings};
 use futures::{FutureExt, pin_mut, select_biased};
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -6,18 +6,19 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 #[wasm_bindgen(module = "/web/serial.mjs")]
 extern "C" {
-    pub fn clock() -> String;
-    pub fn supported() -> bool;
-    pub fn download(name: &str, text: &str);
-    #[wasm_bindgen(catch, js_name = loadCommands)]
-    fn load() -> Result<Option<String>, JsValue>;
-    #[wasm_bindgen(catch, js_name = saveCommands)]
-    fn store(text: &str) -> Result<(), JsValue>;
     fn choose() -> Promise;
-
+    #[derive(Clone)]
+    type Device;
+    #[wasm_bindgen(method, getter)]
+    fn name(this: &Device) -> String;
     type SerialLink;
+    #[wasm_bindgen(method,catch,js_name=setPin)]
+    async fn set_pin(this: &SerialLink, dtr: bool, level: bool) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn pins(this: &SerialLink) -> Result<js_sys::Array, JsValue>;
     #[wasm_bindgen(catch, js_name = openPort)]
     async fn open_port(
+        device: &Device,
         baud: u32,
         bits: u8,
         stop: u8,
@@ -36,24 +37,31 @@ fn message(error: JsValue) -> String {
     js_sys::Error::from(error).message().into()
 }
 
-pub fn load_commands() -> Result<Option<String>, String> {
-    load().map_err(message)
+#[derive(Clone)]
+pub struct Port {
+    pub name: String,
+    device: Device,
 }
 
-pub fn save_commands(text: &str) -> Result<(), String> {
-    store(text).map_err(message)
-}
-
-pub fn request_port() -> impl Future<Output = Result<Option<String>, String>> {
-    // The chooser must start in the click's user activation, before yielding to GPUI.
+pub fn request_port() -> impl Future<Output = Result<Option<Port>, String>> {
     let choice = JsFuture::from(choose());
-    async move { Ok(choice.await.map_err(message)?.as_string()) }
+    async move {
+        let chosen = choice.await.map_err(message)?;
+        if chosen.is_undefined() {
+            return Ok(None);
+        }
+        let device = chosen.unchecked_into::<Device>();
+        Ok(Some(Port {
+            name: device.name(),
+            device,
+        }))
+    }
 }
 
 pub(super) fn start(
-    _: String,
+    selected: Port,
     config: Settings,
-    commands: Receiver<Vec<u8>>,
+    commands: Receiver<Request>,
     events: Sender<Event>,
 ) {
     spawn_local(async move {
@@ -67,7 +75,16 @@ pub(super) fn start(
         } else {
             "none"
         };
-        let result = match open_port(config.baud, config.bits, config.stop, parity, flow).await {
+        let result = match open_port(
+            &selected.device,
+            config.baud,
+            config.bits,
+            config.stop,
+            parity,
+            flow,
+        )
+        .await
+        {
             Ok(port) => {
                 let result = pump(&port, commands, &events).await;
                 let closed = port.close().await.map_err(message);
@@ -81,7 +98,7 @@ pub(super) fn start(
 
 async fn pump(
     port: &SerialLink,
-    commands: Receiver<Vec<u8>>,
+    commands: Receiver<Request>,
     events: &Sender<Event>,
 ) -> Result<(), String> {
     let send = async |event| {
@@ -98,9 +115,24 @@ async fn pump(
         loop {
             select_biased! {
                 command = commands.recv().fuse() => {
-                    let Ok(bytes) = command else { return Ok(()) };
-                    port.write(Uint8Array::from(bytes.as_slice())).await.map_err(message)?;
-                    send(Event::Data(Direction::Tx, bytes)).await?;
+                    if commands.is_closed() {return Ok(());}
+                    match command {
+                        Err(_) => return Ok(()),
+                        Ok(Request::Write(bytes, ack)) => {
+                            if ack.is_closed() {continue;}
+                            port.write(Uint8Array::from(bytes.as_slice())).await.map_err(message)?;
+                            send(Event::Data(Direction::Tx, bytes)).await?;
+                            let _=ack.try_send(());
+                        }
+                        Ok(Request::Signal(pin,level)) => {
+                            let result=port.set_pin(pin==Pin::Dtr,level).await.map_err(message);
+                            send(Event::Signal(pin,level,result)).await?;
+                        }
+                        Ok(Request::ReadPins) => {
+                            let status=port.pins().await.ok().map(|pins|std::array::from_fn(|i| pins.get(i as u32).is_truthy()));
+                            send(Event::Pins(status)).await?;
+                        }
+                    }
                 }
                 data = read => {
                     let data = data.map_err(message)?;

@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
-            libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers xvfb xdotool
+            libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers xvfb xdotool xclip imagemagick
       - run: rustc -Vv
       - uses: actions/cache@v6
         with:
@@ -37,16 +37,23 @@ jobs:
             target/release
           key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - if: runner.os == 'Linux'
-        run: cargo fmt --check
-      - run: cargo test --locked --release
-      - run: cargo build --locked --release
-      - if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1280x900x24" bash tests/linux-window.sh
+        run: cargo fmt --all --check
+      - run: cargo test --workspace --locked --release
+      - run: cargo build --workspace --locked --release
+      - name: Exercise the native window against a pseudo-terminal
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/linux_window.py
+      - uses: actions/upload-artifact@v7
+        if: failure() && runner.os == 'Linux'
+        with:
+          name: linux-failure
+          path: output/linux-failure.png
+          if-no-files-found: ignore
       - name: Package
         shell: bash
         run: |
           mkdir -p package
-          cp LICENSE THIRD_PARTY_LICENSES.txt assets/fonts/OFL*.txt package/
+          cp LICENSE THIRD_PARTY_LICENSES.txt assets/LICENSE-LUCIDE.txt assets/fonts/OFL*.txt package/
           case "$RUNNER_OS" in
             Windows) cp target/release/serial-gpui.exe package/ ;;
             Linux) cp target/release/serial-gpui package/ ;;

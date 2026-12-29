@@ -1,50 +1,47 @@
-use super::{Direction, Event, Parity, Receiver, Sender, Settings};
+use super::{Direction, Event, Parity, Pin, Receiver, Request, Sender, Settings};
 use serialport::{DataBits, FlowControl, SerialPort, StopBits};
 use std::{io::ErrorKind, thread, time::Duration};
 
-pub fn clock() -> String {
-    jiff::ZonedDateTime::now()
-        .strftime("%H:%M:%S%.3f")
-        .to_string()
+#[derive(Clone)]
+pub struct Port {
+    pub name: String,
+    pub label: String,
 }
 
-fn commands_file() -> Result<std::path::PathBuf, String> {
-    std::env::home_dir()
-        .map(|path| path.join(".serial-gpui/commands.json"))
-        .ok_or_else(|| "未找到用户目录".to_string())
-}
-
-pub fn load_commands() -> Result<Option<String>, String> {
-    match std::fs::read_to_string(commands_file()?) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-pub fn save_commands(text: &str) -> Result<(), String> {
-    let path = commands_file()?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::create_dir_all(path.parent().unwrap())
-        .and_then(|_| std::fs::write(&temp, text))
-        .and_then(|_| std::fs::rename(temp, path))
-        .map_err(|e| e.to_string())
-}
-
-pub fn ports() -> Result<Vec<String>, String> {
+pub fn ports() -> Result<Vec<Port>, String> {
     let mut ports = serialport::available_ports()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|p| p.port_name)
+        .map(|p| {
+            let name = p.port_name;
+            let label = match p.port_type {
+                serialport::SerialPortType::UsbPort(info) => format!(
+                    "{name} · {} {:04X}:{:04X}",
+                    info.product.as_deref().unwrap_or("USB"),
+                    info.vid,
+                    info.pid
+                ),
+                serialport::SerialPortType::BluetoothPort => format!("{name} · Bluetooth"),
+                _ => name.clone(),
+            };
+            Port { name, label }
+        })
         .collect::<Vec<_>>();
-    ports.sort();
+    ports.sort_by_key(|p| {
+        (
+            p.name
+                .strip_prefix("COM")
+                .and_then(|n| n.parse::<u32>().ok()),
+            p.name.clone(),
+        )
+    });
     Ok(ports)
 }
 
 pub(super) fn start(
     name: String,
     config: Settings,
-    commands: Receiver<Vec<u8>>,
+    commands: Receiver<Request>,
     events: Sender<Event>,
 ) {
     thread::spawn(move || {
@@ -81,7 +78,7 @@ pub(super) fn start(
 
 fn pump(
     port: &mut dyn SerialPort,
-    commands: &Receiver<Vec<u8>>,
+    commands: &Receiver<Request>,
     events: &Sender<Event>,
 ) -> Result<(), String> {
     let send = |event| {
@@ -91,11 +88,35 @@ fn pump(
     };
     send(Event::Open)?;
     let mut buffer = [0u8; 8192];
-    loop {
+    while !commands.is_closed() {
         match commands.try_recv() {
-            Ok(data) => {
+            Ok(Request::Signal(pin, level)) => {
+                let result = match pin {
+                    Pin::Dtr => port.write_data_terminal_ready(level),
+                    Pin::Rts => port.write_request_to_send(level),
+                };
+                send(Event::Signal(pin, level, result.map_err(|e| e.to_string())))?;
+            }
+            Ok(Request::ReadPins) => {
+                let inputs = (|| -> serialport::Result<_> {
+                    Ok([
+                        port.read_clear_to_send()?,
+                        port.read_data_set_ready()?,
+                        port.read_carrier_detect()?,
+                        port.read_ring_indicator()?,
+                    ])
+                })();
+                send(Event::Pins(inputs.ok()))?;
+            }
+            Ok(Request::Write(data, ack)) => {
                 let mut pending = data.as_slice();
                 while !pending.is_empty() {
+                    if commands.is_closed() {
+                        return Ok(());
+                    }
+                    if ack.is_closed() {
+                        break;
+                    }
                     match port.write(pending) {
                         Ok(0) => return Err("写入超时，检查流控后重连".into()),
                         Ok(n) => {
@@ -106,6 +127,7 @@ fn pump(
                         Err(e) => return Err(format!("发送失败 · {e}")),
                     }
                 }
+                let _ = ack.try_send(());
             }
             Err(async_channel::TryRecvError::Closed) => return Ok(()),
             Err(async_channel::TryRecvError::Empty) => {}
@@ -121,23 +143,27 @@ fn pump(
             Err(e) => return Err(format!("接收中断 · {e}")),
         }
     }
+    Ok(())
+}
+
+impl Port {
+    pub fn named(name: String) -> Self {
+        Self {
+            label: name.clone(),
+            name,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn timestamp_is_local_with_milliseconds() {
-        let stamp = clock();
-        assert_eq!(stamp.len(), 12, "{stamp}");
-        assert_eq!(&stamp[8..9], ".");
-    }
-
     #[test]
     fn missing_port_reports_open_failure() {
-        let link =
-            crate::transport::connect("serial-gpui-missing-device".into(), Settings::default());
+        let link = crate::connect(
+            Port::named("serial-gpui-missing-device".into()),
+            Settings::default(),
+        );
         assert!(matches!(
             link.events.recv_blocking(),
             Ok(Event::Closed(Err(_)))
@@ -157,10 +183,14 @@ mod tests {
         let worker = thread::spawn(move || pump(&mut slave, &commands, &events));
         assert!(matches!(output.recv_blocking().unwrap(), Event::Open));
         let frame = vec![0x00, 0xff, b'A', b'\r', b'\n'];
-        writes.send_blocking(frame.clone()).unwrap();
+        let (done, ack) = async_channel::bounded(1);
+        writes
+            .send_blocking(Request::Write(frame.clone(), done))
+            .unwrap();
         let mut buf = [0u8; 5];
         master.read_exact(&mut buf).unwrap();
         assert_eq!(buf.as_slice(), frame);
+        ack.recv_blocking().unwrap();
         assert!(
             matches!(output.recv_blocking().unwrap(), Event::Data(Direction::Tx, b) if b == frame)
         );

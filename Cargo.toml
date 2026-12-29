@@ -1,33 +1,49 @@
-[package]
-name = "serial-gpui"
-version = "0.1.0"
-edition = "2024"
-description = "Cross-platform serial terminal for the browser and desktop, built with GPUI"
-repository = "https://github.com/zyckx/serial-gpui"
-license = "MIT"
-publish = false
+[workspace]
+resolver = "3"
+members = ["crates/serial-core", "crates/serial-io"]
+default-members = [".", "crates/serial-core", "crates/serial-io"]
 
-[dependencies]
-gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-gpui-base = "1.2.0"
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+serial-core = { path = "crates/serial-core" }
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+[package]
+name = "serial-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform serial terminal for the browser and desktop, built with GPUI Kit"
+repository = "https://github.com/zyckx/serial-gpui"
+publish = false
+
+[dependencies]
+serial-core.workspace = true
+serial-io = { path = "crates/serial-io" }
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+async-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-serialport = "4.10"
 jiff = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui_platform_web = { version = "=0.3.0", default-features = false }
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-futures = "0.3"
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
 
 [profile.dev]
 debug = 0

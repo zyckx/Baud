@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { choose, clock, openPort, supported } from "../web/serial.mjs";
+import { choose, openPort, supported } from "../crates/serial-io/web/serial.mjs";
+import { clock, fileChunk } from "../web/platform.mjs";
 
 function device() {
   return {
@@ -36,9 +37,10 @@ test("missing Web Serial, cancellation, and real permission errors", async () =>
 test("open parameters, exact bytes, cancel outstanding read and reconnect", async () => {
   const port = device();
   serial(async () => port);
-  assert.equal(await choose(), "USB 0123:45AB");
+  const selected=await choose();
+  assert.equal(selected.name, "USB 0123:45AB");
   for (let i = 0; i < 2; i++) {
-    const link = await openPort(230400, 7, 2, "even", "hardware");
+    const link = await openPort(selected, 230400, 7, 2, "even", "hardware");
     assert.deepEqual(port.options, {
       baudRate: 230400, dataBits: 7, stopBits: 2, parity: "even", flowControl: "hardware", bufferSize: 65536
     });
@@ -56,12 +58,43 @@ test("open parameters, exact bytes, cancel outstanding read and reconnect", asyn
 test("unplug reports stream failure and releases locks", async () => {
   const port = device();
   serial(async () => port);
-  await choose();
-  const link = await openPort(9600, 8, 1, "none", "none");
+  const selected=await choose();
+  const link = await openPort(selected, 9600, 8, 1, "none", "none");
   const read = link.read();
   port.rx.error(new Error("disconnected"));
   await assert.rejects(read, /disconnected/);
   await assert.rejects(link.close(), /disconnected/);
   assert.equal(port.closed, true);
   assert.match(clock(), /^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+});
+
+test("manual lines are independent and modem input order is CTS, DSR, DCD, RI", async () => {
+  const port = device();
+  const signals = [];
+  port.setSignals = async values => signals.push(values);
+  port.getSignals = async () => ({
+    clearToSend: false, dataSetReady: true, dataCarrierDetect: true, ringIndicator: false,
+  });
+  serial(async () => port);
+  const selected=await choose();
+  const link = await openPort(selected, 115200, 8, 1, "none", "none");
+  assert.equal(signals.length, 0);
+  await link.setPin(true, true);
+  await link.setPin(false, false);
+  assert.deepEqual(signals, [{ dataTerminalReady: true }, { requestToSend: false }]);
+  assert.deepEqual(await link.pins(), [false, true, true, false]);
+  port.setSignals = async () => { throw new Error("not supported"); };
+  await assert.rejects(link.setPin(true, false), /not supported/);
+  await link.close();
+});
+
+test("file chunks preserve binary data and a short final block", async () => {
+  const bytes = Uint8Array.from({ length: 8205 }, (_, i) => (i * 239) & 255);
+  const file = new File([bytes], "fixture.bin");
+  const pieces = [];
+  for (let offset = 0; offset < file.size; offset += 4096) {
+    pieces.push(await fileChunk(file, offset, offset + 4096));
+  }
+  assert.deepEqual(pieces.map(piece => piece.length), [4096, 4096, 13]);
+  assert.deepEqual(new Uint8Array(Buffer.concat(pieces)), bytes);
 });

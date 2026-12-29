@@ -29,12 +29,6 @@
     try {
       const { default: init } = await import('./serial.js');
       await init();
-      const display = () => {
-        const canvas = document.querySelector("canvas");
-        if (canvas && canvas.width > 0 && canvas.height > 0) loading.remove();
-        else requestAnimationFrame(display);
-      };
-      display();
     } catch (error) {
       console.error(error);
       loading.innerHTML = '加载失败，请检查网络和浏览器图形加速。<a href="./">重新加载</a>';

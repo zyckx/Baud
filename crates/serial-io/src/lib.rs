@@ -1,0 +1,184 @@
+//! Serial workers and their asynchronous command/event boundary.
+use async_channel::{Receiver, Sender};
+use serial_core::Direction;
+
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
+pub use native::{Port, ports};
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(target_family = "wasm")]
+pub use browser::{Port, request_port};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Parity {
+    #[default]
+    None,
+    Odd,
+    Even,
+}
+
+impl Parity {
+    pub const ALL: [Self; 3] = [Self::None, Self::Odd, Self::Even];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "无",
+            Self::Odd => "奇校验",
+            Self::Even => "偶校验",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    pub baud: u32,
+    pub bits: u8,
+    pub stop: u8,
+    pub parity: Parity,
+    pub hardware_flow: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            baud: 115200,
+            bits: 8,
+            stop: 1,
+            parity: Parity::None,
+            hardware_flow: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn summary(self) -> String {
+        let parity = match self.parity {
+            Parity::None => 'N',
+            Parity::Odd => 'O',
+            Parity::Even => 'E',
+        };
+        format!("{} · {}{parity}{}", self.baud, self.bits, self.stop)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin {
+    Dtr,
+    Rts,
+}
+
+impl Pin {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dtr => "DTR",
+            Self::Rts => "RTS",
+        }
+    }
+}
+
+enum Request {
+    Write(Vec<u8>, Sender<()>),
+    Signal(Pin, bool),
+    ReadPins,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Open,
+    Data(Direction, Vec<u8>),
+    Signal(Pin, bool, Result<(), String>),
+    Pins(Option<[bool; 4]>),
+    Closed(Result<(), String>),
+}
+
+pub struct Connection {
+    pub writer: Writer,
+    pub events: Receiver<Event>,
+}
+
+#[derive(Clone)]
+pub struct Writer(Sender<Request>);
+
+impl Writer {
+    pub fn try_write(&self, data: Vec<u8>) -> Result<Receiver<()>, &'static str> {
+        let (done, ack) = async_channel::bounded(1);
+        self.0
+            .try_send(Request::Write(data, done))
+            .map_err(|_| "串口忙，请稍后重试")?;
+        Ok(ack)
+    }
+
+    /// Wait for the transport to finish writing, not just for space in the queue.
+    pub async fn write(&self, data: Vec<u8>) -> bool {
+        let (done, ack) = async_channel::bounded(1);
+        self.0.send(Request::Write(data, done)).await.is_ok() && ack.recv().await.is_ok()
+    }
+
+    pub fn signal(&self, pin: Pin, level: bool) -> Result<(), &'static str> {
+        self.0
+            .try_send(Request::Signal(pin, level))
+            .map_err(|_| "串口忙，请稍后重试")
+    }
+
+    pub fn poll_pins(&self) {
+        let _ = self.0.try_send(Request::ReadPins);
+    }
+
+    pub fn close(&self) {
+        self.0.close();
+    }
+}
+
+fn channels() -> (Connection, Receiver<Request>, Sender<Event>) {
+    let (writes, commands) = async_channel::bounded(2);
+    let (events, receiver) = async_channel::bounded(128);
+    (
+        Connection {
+            writer: Writer(writes),
+            events: receiver,
+        },
+        commands,
+        events,
+    )
+}
+
+pub fn connect(port: Port, config: Settings) -> Connection {
+    let (link, commands, events) = channels();
+    #[cfg(not(target_family = "wasm"))]
+    native::start(port.name, config, commands, events);
+    #[cfg(target_family = "wasm")]
+    browser::start(port, config, commands, events);
+    link
+}
+
+pub fn loopback() -> (Connection, impl Future<Output = ()>) {
+    let (link, commands, events) = channels();
+    (link, async move {
+        let _ = events.send(Event::Open).await;
+        let hello = b"Hello, Serial GPUI!\r\n";
+        for dir in [Direction::Tx, Direction::Rx] {
+            let _ = events.send(Event::Data(dir, hello.to_vec())).await;
+        }
+        while let Ok(command) = commands.recv().await {
+            if commands.is_closed() {
+                break;
+            }
+            if let Request::Write(data, done) = command
+                && !done.is_closed()
+            {
+                if events
+                    .send(Event::Data(Direction::Tx, data.clone()))
+                    .await
+                    .is_err()
+                    || events.send(Event::Data(Direction::Rx, data)).await.is_err()
+                {
+                    return;
+                }
+                let _ = done.try_send(());
+            }
+        }
+        let _ = events.send(Event::Closed(Ok(()))).await;
+    })
+}

@@ -1,28 +1,36 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(target_family = "wasm", no_main)]
 
-mod app;
-mod icons;
-mod protocol;
-mod transport;
+extern crate gpui_kit as gpui;
 
-use app::Terminal;
+mod commands;
+mod composer;
+mod connection;
+mod monitor;
+mod platform;
+mod preferences;
+mod session;
+mod ui;
+mod workspace;
+
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
-use gpui_base::Root;
+use preferences::Preferences;
 use std::borrow::Cow;
+use ui::{icons, theme::apply_theme};
+use workspace::Workspace;
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
-    run(gpui_platform::application());
+    run(gpui_kit::application());
 }
 
 #[cfg(target_family = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
-    gpui_platform::web_init();
+    use gpui_kit::web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
+    gpui_kit::platform::web_init();
     let platform = WebPlatform::new_with_backend_and_font_fallback(
         false,
         WebBackendPreference::Auto,
@@ -32,7 +40,7 @@ pub fn start() {
 }
 
 fn run(app: Application) {
-    app.run(|cx: &mut App| {
+    app.with_assets(icons::Assets).run(|cx: &mut App| {
         cx.text_system()
             .add_fonts(vec![
                 Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")),
@@ -42,7 +50,14 @@ fn run(app: Application) {
                 Cow::Borrowed(include_bytes!("../assets/fonts/SerialUI-SemiBold.ttf")),
             ])
             .expect("IBM Plex");
-        gpui_base::init(cx);
+        gpui_kit::init(cx);
+        gpui_kit::component::set_locale("zh-CN");
+        let prefs = preferences::load::<Preferences>("preferences")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        apply_theme(prefs.dark, cx);
+        cx.set_global(prefs);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -50,7 +65,7 @@ fn run(app: Application) {
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1180.), px(790.)), cx);
-        cx.open_window(
+        gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(550.))),
@@ -60,9 +75,12 @@ fn run(app: Application) {
                 }),
                 ..Default::default()
             },
+            cx,
             |window, cx| {
-                let terminal = cx.new(|cx| Terminal::new(window, cx));
-                cx.new(|cx| Root::new(terminal, window, cx))
+                let workspace = cx.new(|cx| Workspace::new(window, cx));
+                #[cfg(target_family = "wasm")]
+                window.on_next_frame(|_, _| platform::ready());
+                workspace
             },
         )
         .detach_and_log_err(cx);
