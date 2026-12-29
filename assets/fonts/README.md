@@ -1,0 +1,2 @@
+- [IBM Plex](https://github.com/IBM/plex) supplies the unmodified Sans Regular, Sans SemiBold and Mono Regular fonts. See [OFL.txt](OFL.txt).
+- Serial UI Regular and SemiBold are reduced character sets of [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc), instantiated at weights 430 and 600, respectively, and renamed for this application. See [OFL-Noto.txt](OFL-Noto.txt). The subset includes the interface text, ASCII and common punctuation.

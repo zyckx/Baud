@@ -1,0 +1,125 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 3
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
+            libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers xvfb xdotool
+      - run: rustc -Vv
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash tests/linux-window.sh
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p package
+          cp LICENSE assets/fonts/OFL*.txt package/
+          case "$RUNNER_OS" in
+            Windows) cp target/release/serial-gpui.exe package/ ;;
+            Linux) cp target/release/serial-gpui package/ ;;
+            macOS)
+              app="package/Serial GPUI.app/Contents"
+              mkdir -p "$app/MacOS" "$app/Resources"
+              cp target/release/serial-gpui "$app/MacOS/"
+              cp assets/Info.plist "$app/"
+              cp assets/serial.icns "$app/Resources/"
+              codesign -s - --force "package/Serial GPUI.app"
+              codesign --verify "package/Serial GPUI.app"
+              ;;
+          esac
+          name="serial-gpui-$RUNNER_OS-$RUNNER_ARCH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a -tzip "$name.zip" ./package/*
+          else
+            tar -czf "$name.tar.gz" -C package .
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            serial-gpui-*.tar.gz
+            serial-gpui-*.zip
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test tests/serial.test.mjs
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/web
+            target/wasm32-unknown-unknown/web
+          key: browser-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install wasm-bindgen
+        run: |
+          version=0.2.131
+          tool="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          curl --fail --location --retry 3 -o tool.tgz "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$tool.tar.gz"
+          echo "98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862  tool.tgz" | sha256sum -c -
+          tar xzf tool.tgz "$tool/wasm-bindgen"
+          echo "$PWD/$tool" >> "$GITHUB_PATH"
+      - run: node web/build.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: dist/web
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/web
+
+  publish:
+    needs: [desktop, web]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

@@ -1,0 +1,9 @@
+/target/
+/dist/
+/.tools/
+/node_modules/
+/test-results/
+/output/
+/.playwright-cli/
+*.log
+.DS_Store
