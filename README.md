@@ -53,6 +53,13 @@ npx --yes http-server dist/web -a 127.0.0.1 -p 8080 -c-1
 
 打开 [localhost:8080](http://127.0.0.1:8080/)。开发时可用 `node web/build.mjs --debug`。部署时把整个 `dist/web` 放在 HTTPS 站点，保留子目录结构和 WebAssembly 文件的 MIME 类型。浏览器需支持 WebGPU 或 WebGL 2，连接硬件还需支持 Web Serial。
 
+用已安装的 Chrome 验证完整收发流程时，保持上述本地服务运行，再在项目目录运行以下命令。测试在独立的无头浏览器中模拟设备，覆盖选择取消、非法 HEX、定时发送、重连、11,000 行突发接收和日志下载。
+
+```sh
+npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
+node tests/browser.mjs
+```
+
 **许可**
 
-项目源码采用 [MIT](LICENSE)。[IBM Plex 与 Serial UI 字体](assets/fonts/README.md)按各自的 SIL Open Font License 1.1 分发。
+项目源码采用 [MIT](LICENSE)。[IBM Plex 与 Serial UI 字体](assets/fonts/README.md)按各自的 SIL Open Font License 1.1 分发。[第三方依赖许可](THIRD_PARTY_LICENSES.txt)由 cargo-about 0.9.3 根据锁定版本生成。

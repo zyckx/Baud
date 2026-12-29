@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p package
-          cp LICENSE assets/fonts/OFL*.txt package/
+          cp LICENSE THIRD_PARTY_LICENSES.txt assets/fonts/OFL*.txt package/
           case "$RUNNER_OS" in
             Windows) cp target/release/serial-gpui.exe package/ ;;
             Linux) cp target/release/serial-gpui package/ ;;
@@ -100,6 +100,18 @@ jobs:
           tar xzf tool.tgz "$tool/wasm-bindgen"
           echo "$PWD/$tool" >> "$GITHUB_PATH"
       - run: node web/build.mjs
+      - name: Test the GPUI canvas with a simulated Web Serial device
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
+          python3 -m http.server 8080 --directory dist/web --bind 127.0.0.1 &
+          trap 'kill "$!"' EXIT
+          node tests/browser.mjs
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-failure
+          path: output/playwright/failure.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: web

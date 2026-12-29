@@ -16,4 +16,5 @@ mkdirSync(output, { recursive: true });
 run("wasm-bindgen", ["--target", "web", "--out-dir", output, "--out-name", "serial",
   "--no-typescript", "--remove-name-section", "--remove-producers-section", wasm]);
 for (const file of ["index.html", "mark.svg"]) copyFileSync("web/" + file, join(output, file));
+for (const file of ["LICENSE", "THIRD_PARTY_LICENSES.txt"]) copyFileSync(file, join(output, file));
 for (const file of ["OFL.txt", "OFL-Noto.txt"]) copyFileSync("assets/fonts/" + file, join(output, file));
