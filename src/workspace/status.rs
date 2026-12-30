@@ -136,7 +136,7 @@ impl Workspace {
                 .child(divide())
             };
         row = row.child(div().font_family(SANS).child(if page == "flash" {
-            "本地预演"
+            "固件烧录"
         } else if s.state == State::Online {
             "真实串口"
         } else {

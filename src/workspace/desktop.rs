@@ -28,7 +28,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Self {
-        let flash = cx.new(|cx| FlashView::new(window, cx));
+        let flash = cx.new(|cx| FlashView::new(session.clone(), window, cx));
         watch_notices(&flash, window, cx);
         cx.observe(&flash, |this, _, cx| {
             if this.desktop.page == "flash" {
@@ -115,6 +115,7 @@ impl Workspace {
         }
         if page == "flash" {
             self.composer.update(cx, |c, cx| c.stop_all(cx));
+            self.desktop.flash.update(cx, |flash, cx| flash.scan(cx));
         }
         self.desktop.page = page;
         self.desktop.wide = false;

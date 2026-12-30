@@ -1,9 +1,12 @@
+mod esp;
 mod firmware;
-mod simulation;
+mod program;
+mod stm;
 mod view;
 
 use crate::{
     platform,
+    session::{Session, State},
     ui::{Notice, choice::Choice, controls::field_input, feedback},
 };
 use firmware::{Firmware, Layout, hex, memory, size};
@@ -12,7 +15,7 @@ use gpui::{
     Window, prelude::*,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
-use simulation::Phase;
+use program::Stage as Phase;
 use std::{path::PathBuf, sync::Arc};
 
 const MODELS: [&str; 6] = [
@@ -85,6 +88,7 @@ struct Family {
     model: usize,
     device: Choice<usize>,
     baud: Choice<&'static str>,
+    erase: Choice<bool>,
     verify: bool,
     reset: bool,
     files: Vec<Entry>,
@@ -112,10 +116,18 @@ impl Family {
             cx,
         );
         baud.on_change(cx, |_, cx| cx.notify());
+        let erase = Choice::new(
+            "擦除方式",
+            [(false, "按需擦除"), (true, "整片擦除")],
+            false,
+            window,
+            cx,
+        );
         Self {
             model,
             device,
             baud,
+            erase,
             verify: true,
             reset: true,
             files: Vec::new(),
@@ -125,24 +137,30 @@ impl Family {
 }
 
 pub struct FlashView {
+    session: Entity<Session>,
+    targets: Vec<serial_io::Port>,
+    target: String,
+    detected: Option<(usize, u64)>,
+    scanning: bool,
+    detecting: bool,
     families: [Family; 2],
     family: usize,
     interface: Choice<bool>,
     speed: Choice<&'static str>,
-    erase: Choice<bool>,
     boards: [Arc<Image>; 4],
     layout: Layout,
     log_scroll: ScrollHandle,
     file_scroll: ScrollHandle,
     importing: bool,
     runner: Option<Task<()>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
     phase: Phase,
     progress: f32,
 }
 impl EventEmitter<Notice> for FlashView {}
 
 impl FlashView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let interface = Choice::new(
             "烧录方式",
             [(false, "串口 ISP"), (true, "ST-LINK / SWD")],
@@ -157,21 +175,20 @@ impl FlashView {
             window,
             cx,
         );
-        let erase = Choice::new(
-            "擦除方式",
-            [(false, "按需擦除"), (true, "整片擦除")],
-            false,
-            window,
-            cx,
-        );
-        interface.on_change(cx, |this, cx| this.refresh(cx));
+        interface.on_change(cx, |this, cx| this.scan(cx));
         speed.on_change(cx, |_, cx| cx.notify());
         Self {
+            session,
+            targets: Vec::new(),
+            target: String::new(),
+            detected: None,
+            scanning: false,
+            detecting: false,
+            stop: Arc::default(),
             families: [Family::new(0, window, cx), Family::new(3, window, cx)],
             family: 0,
             interface,
             speed,
-            erase,
             boards: [
                 include_bytes!("../../assets/flash/esp32-s3.png").as_slice(),
                 include_bytes!("../../assets/flash/esp32-c6.png").as_slice(),
@@ -211,18 +228,147 @@ impl FlashView {
     }
 
     fn choose(&mut self, model: usize, cx: &mut Context<Self>) {
-        if model == self.current().model {
+        if model == self.current().model || self.busy() {
             return;
         }
-        self.stop();
+        let swd = self.swd(cx);
         self.family = usize::from(model >= 3);
         self.current_mut().model = model;
+        if swd != self.swd(cx) {
+            self.scan(cx);
+        } else {
+            self.refresh(cx);
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.runner.is_some() || self.importing || self.detecting || self.scanning
+    }
+
+    fn capacity(&self) -> Option<u64> {
+        if self.stm() {
+            let range = memory(self.current().model, None);
+            Some(range.end - range.start)
+        } else {
+            self.detected
+                .filter(|(m, _)| *m == self.current().model)
+                .map(|(_, size)| size)
+        }
+    }
+
+    pub(crate) fn scan(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let swd = self.swd(cx);
+        self.scanning = true;
+        self.detected = None;
         self.refresh(cx);
+        let scan = cx.background_spawn(async move {
+            if swd {
+                stm::probes().map(|list| {
+                    list.into_iter()
+                        .map(|name| serial_io::Port {
+                            label: format!("ST-LINK · {name}"),
+                            name,
+                        })
+                        .collect()
+                })
+            } else {
+                serial_io::ports()
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = scan.await;
+            let _ = this.update(cx, |this, cx| {
+                this.scanning = false;
+                this.targets = match result {
+                    Ok(list) => list,
+                    Err(message) => {
+                        this.write("ERR", &message);
+                        feedback(message, true, cx);
+                        Vec::new()
+                    }
+                };
+                if !this.targets.iter().any(|p| p.name == this.target) {
+                    this.target = match this.targets.as_slice() {
+                        [only] => only.name.clone(),
+                        _ => String::new(),
+                    };
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn target_error(&self, cx: &App) -> Option<&'static str> {
+        if self.target.is_empty() {
+            return Some(if self.targets.is_empty() {
+                if self.swd(cx) {
+                    "未发现 ST-LINK"
+                } else {
+                    "未发现串口"
+                }
+            } else if self.swd(cx) {
+                "请选择 ST-LINK"
+            } else {
+                "请选择串口"
+            });
+        }
+        let session = self.session.read(cx);
+        if !self.swd(cx)
+            && !matches!(session.state, State::Idle | State::Loopback)
+            && session.name == self.target
+        {
+            return Some("请先断开终端串口");
+        }
+        None
+    }
+
+    fn detect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(message) = self.target_error(cx) {
+            return feedback(message, true, cx);
+        }
+        let port = self.target.clone();
+        self.detecting = true;
+        self.detected = None;
+        self.refresh(cx);
+        let probe = cx.background_spawn(async move { esp::detect(&port) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = probe.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.detecting = false;
+                match result {
+                    Ok((model, bytes)) => {
+                        this.detected = Some((model, bytes));
+                        this.current_mut().model = model;
+                        this.current().device.set(model, window, cx);
+                        this.write(
+                            "OK",
+                            format!(
+                                "{} · {} · Flash {}",
+                                this.target,
+                                MODELS[model],
+                                size(bytes)
+                            ),
+                        );
+                    }
+                    Err(message) => {
+                        this.write("ERR", &message);
+                        feedback(message, true, cx);
+                    }
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.layout = Layout::check(
             self.current().model,
+            self.capacity(),
             self.current().files.iter().map(|entry| &entry.file),
         );
         self.phase = Phase::Ready;
@@ -253,7 +399,10 @@ impl FlashView {
             .files
             .iter()
             .filter_map(|f| f.file.end())
-            .fold(memory(self.current().model).start, u64::max);
+            .fold(
+                memory(self.current().model, self.capacity()).start,
+                u64::max,
+            );
         let prompt = paths.is_none().then(|| {
             cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
@@ -313,7 +462,7 @@ impl FlashView {
             }
             "fvDownload" => {
                 if self.current().log.is_empty() {
-                    return feedback("暂无预演日志", false, cx);
+                    return feedback("暂无烧录日志", false, cx);
                 }
                 let data = self
                     .current()
@@ -330,7 +479,7 @@ impl FlashView {
                 cx.spawn(async move |this, cx| {
                     let result = save.await;
                     let _ = this.update(cx, |_, cx| match result {
-                        Ok(true) => feedback("预演日志已导出", false, cx),
+                        Ok(true) => feedback("烧录日志已导出", false, cx),
                         Ok(false) => {}
                         Err(e) => feedback(format!("导出失败 · {e}"), true, cx),
                     });

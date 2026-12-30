@@ -9,14 +9,15 @@ impl FlashView {
             return ("已跳过", p.sub);
         }
         match self.phase {
-            Phase::Writing(row) if row == i => ("预演中", p.active),
-            Phase::Writing(row) if row > i => ("已预演", p.green),
-            Phase::Verifying => ("预演中", p.active),
-            Phase::Done => ("已预演", p.green),
-            Phase::Stopped(Some(row)) if row > i => ("已预演", p.green),
-            Phase::Stopped(Some(row)) if row == i => ("已停止", p.warning),
-            Phase::Stopped(None) => ("已停止", p.warning),
-            _ => ("待预演", p.sub),
+            Phase::Writing(row) if row == i => ("写入中", p.active),
+            Phase::WritingAll => ("写入中", p.active),
+            Phase::Resetting => ("已写入", p.green),
+            Phase::Stopping => ("停止中", p.warning),
+            Phase::Verifying => ("校验中", p.active),
+            Phase::Done => ("已完成", p.green),
+            Phase::Failed => ("未完成", p.error),
+            Phase::Stopped => ("已停止", p.warning),
+            _ => ("待烧录", p.sub),
         }
     }
     fn entry(
@@ -28,7 +29,7 @@ impl FlashView {
     ) -> impl IntoElement + use<> {
         let p = palette(cx);
         let file = &row.file;
-        let disabled = self.runner.is_some() || self.importing;
+        let disabled = self.busy();
         let (label, color) = self.caption(i, p);
         let name = file.name.clone();
         let selected = file.selected;
@@ -45,7 +46,8 @@ impl FlashView {
             .id(("flash-file", i))
             .h(px(if m.short { 47. } else { 55. }))
             .when(
-                self.phase == Phase::Writing(i) || (selected && self.phase == Phase::Verifying),
+                self.phase == Phase::Writing(i)
+                    || (selected && matches!(self.phase, Phase::Verifying | Phase::WritingAll)),
                 |s| s.bg(rgb(p.wash)),
             )
             .when(!disabled, |s| s.hover(|s| s.bg(rgb(p.soft))))
@@ -128,7 +130,8 @@ impl FlashView {
     }
 
     fn address_map(&self, m: Metrics, p: Palette) -> Div {
-        let flash = memory(self.current().model);
+        let detected = self.capacity();
+        let flash = memory(self.current().model, detected);
         let capacity = flash.end - flash.start;
         let bar = div()
             .relative()
@@ -142,11 +145,10 @@ impl FlashView {
                     .parts
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, r))| flash.contains(&r.start))
+                    .filter(|(_, (_, r))| detected.is_some() && flash.contains(&r.start))
                     .map(|(k, (i, r))| {
                         let bad = self.layout.issues[*i].is_some();
-                        let done = self.phase == Phase::Done
-                            || matches!(self.phase,Phase::Writing(row) if *i<row);
+                        let done = self.phase == Phase::Done;
                         let color = if bad {
                             p.error
                         } else if done {
@@ -187,7 +189,7 @@ impl FlashView {
                 div().font_family(MONO).child(format!(
                     "{} / {}",
                     size(self.layout.bytes),
-                    size(capacity)
+                    detected.map(size).unwrap_or_else(|| "待识别".into())
                 )),
             ))
             .child(bar)
@@ -205,7 +207,7 @@ impl FlashView {
 
     pub(super) fn list(&self, m: Metrics, cx: &Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
-        let disabled = self.runner.is_some() || self.importing;
+        let disabled = self.busy();
         let n = self.layout.picks.len();
         let files = &self.current().files;
         let header = m
@@ -286,12 +288,12 @@ impl FlashView {
         let head = m
             .head()
             .h(px(if m.short { 42. } else { 50. }))
-            .child(title(IconName::Terminal, "预演日志", p))
+            .child(title(IconName::Terminal, "烧录日志", p))
             .child(spacer())
             .children(
                 [
-                    ("fvDownload", DOWNLOAD, "导出预演日志"),
-                    ("fvClear", TRASH, "清空预演日志"),
+                    ("fvDownload", DOWNLOAD, "导出烧录日志"),
+                    ("fvClear", TRASH, "清空烧录日志"),
                 ]
                 .into_iter()
                 .filter(|(id, _, _)| !prefs.pinned("flash", id))
@@ -312,11 +314,12 @@ impl FlashView {
             .pb(px(10.))
             .line_height(px(28.))
             .when(log.is_empty(), |s| {
-                s.child(div().text_color(rgb(p.sub)).child("暂无预演记录"))
+                s.child(div().text_color(rgb(p.sub)).child("暂无烧录记录"))
             })
             .children(log.iter().map(|line| {
                 let color = match line.level {
                     "WARN" => p.warning,
+                    "ERR" => p.error,
                     "OK" => p.green,
                     _ => p.active,
                 };
@@ -347,24 +350,29 @@ impl FlashView {
     pub(super) fn footer(&self, m: Metrics, cx: &Context<Self>) -> Div {
         let p = palette(cx);
         let running = self.runner.is_some();
-        let disabled = self.importing
-            || (!running && (self.layout.error().is_some() || self.layout.picks.is_empty()));
+        let disabled = self.phase == Phase::Stopping
+            || (!running
+                && (self.busy()
+                    || self.target_error(cx).is_some()
+                    || self.layout.error().is_some()
+                    || self.layout.picks.is_empty()));
         let color = match self.phase {
             Phase::Done => p.green,
-            Phase::Stopped(_) => p.warning,
+            Phase::Stopped => p.warning,
+            Phase::Failed => p.error,
             _ => p.active,
         };
         let ink = if self.layout.error().is_some() {
             p.error
-        } else if matches!(self.phase, Phase::Done | Phase::Stopped(_)) {
+        } else if matches!(self.phase, Phase::Done | Phase::Stopped | Phase::Failed) {
             color
         } else {
             p.fg
         };
         let label = if running {
-            "停止预演"
+            "停止烧录"
         } else {
-            "本地预演"
+            "开始烧录"
         };
         let fg = if running { p.error } else { 0xffffff };
         h_flex()
@@ -424,7 +432,7 @@ impl FlashView {
                     })
                     .when(!disabled, |s| {
                         s.hover(|s| s.bg(rgb(if running { p.line } else { 0x1746c9 })))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle(w, cx)))
                     }),
             )
     }

@@ -1,12 +1,13 @@
-use std::{fs, ops::Range, path::PathBuf};
+use super::program::Segment;
+use std::{fs, ops::Range, path::PathBuf, sync::Arc};
 
 pub(super) const STM_BASE: u64 = 0x0800_0000;
 pub(super) const STM_MODELS: [(&str, u64); 3] =
     [("Cortex-M3", 64), ("Cortex-M4", 512), ("Cortex-M4", 1024)];
 
-pub(super) fn memory(model: usize) -> Range<u64> {
+pub(super) fn memory(model: usize, capacity: Option<u64>) -> Range<u64> {
     if model < 3 {
-        0..8 * 1024 * 1024
+        0..capacity.unwrap_or(1 << 32)
     } else {
         STM_BASE..STM_BASE + STM_MODELS[model - 3].1 * 1024
     }
@@ -36,17 +37,37 @@ pub(super) struct Firmware {
     pub address: String,
     pub selected: bool,
     pub segments: Vec<Range<u64>>,
+    data: Vec<Arc<[u8]>>,
 }
 
 impl Firmware {
-    fn bin(name: String, bytes: u64, address: u64, stm: bool) -> Self {
+    fn bin(name: String, data: Vec<u8>, address: u64, stm: bool) -> Self {
         Self {
             name,
-            bytes,
+            bytes: data.len() as u64,
             address: hex(address, stm),
             selected: true,
             segments: Vec::new(),
+            data: vec![data.into()],
         }
+    }
+
+    fn intel_hex(name: String, text: &str) -> Result<Self, String> {
+        let blocks = parse_hex(text).map_err(|e| format!("{name} · {e}"))?;
+        let bytes = blocks.iter().map(|(_, data)| data.len() as u64).sum();
+        let address = hex(blocks[0].0, true);
+        let (segments, data) = blocks
+            .into_iter()
+            .map(|(start, bytes)| (start..start + bytes.len() as u64, Arc::<[u8]>::from(bytes)))
+            .unzip();
+        Ok(Self {
+            name,
+            bytes,
+            address,
+            selected: true,
+            segments,
+            data,
+        })
     }
 
     fn bin_range(&self) -> Option<Range<u64>> {
@@ -85,20 +106,17 @@ impl Firmware {
                     if !meta.is_file() {
                         return Err(format!("{name} 不是固件文件"));
                     }
+                    let data = fs::read(&path).map_err(|e| format!("{name} · {e}"))?;
                     Self::bin(
                         name,
-                        meta.len(),
+                        data,
                         end.next_multiple_of(if stm { 1024 } else { 4096 }),
                         stm,
                     )
                 }
                 "hex" if stm => {
                     let text = fs::read_to_string(&path).map_err(|e| format!("{name} · {e}"))?;
-                    let segments = parse_hex(&text).map_err(|e| format!("{name} · {e}"))?;
-                    let bytes = segments.iter().map(|r| r.end - r.start).sum();
-                    let mut f = Self::bin(name, bytes, segments[0].start, true);
-                    f.segments = segments;
-                    f
+                    Self::intel_hex(name, &text)?
                 }
                 _ => {
                     return Err(if stm {
@@ -125,9 +143,13 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub fn check<'a>(model: usize, files: impl Iterator<Item = &'a Firmware>) -> Self {
+    pub fn check<'a>(
+        model: usize,
+        capacity: Option<u64>,
+        files: impl Iterator<Item = &'a Firmware>,
+    ) -> Self {
         let mut result = Self::default();
-        let flash = memory(model);
+        let flash = memory(model, capacity);
         for (i, f) in files.enumerate() {
             result.issues.push(None);
             if !f.selected {
@@ -170,13 +192,27 @@ impl Layout {
         }
         result
     }
+
+    pub fn segments<'a>(&self, files: impl Iterator<Item = &'a Firmware>) -> Vec<Segment> {
+        // Each file's blocks and the validated layout are both in address order.
+        let mut blocks: Vec<_> = files.map(|f| f.data.iter()).collect();
+        self.parts
+            .iter()
+            .map(|(row, range)| Segment {
+                row: *row,
+                address: range.start as u32,
+                data: blocks[*row].next().unwrap().clone(),
+            })
+            .collect()
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.issues.iter().find_map(Option::as_deref)
     }
 }
 
 // Intel HEX type 02 wraps offsets at 64 KiB. Type 04 uses linear addresses.
-fn parse_hex(text: &str) -> Result<Vec<Range<u64>>, String> {
+fn parse_hex(text: &str) -> Result<Vec<(u64, Vec<u8>)>, String> {
     let (mut base, mut segmented, mut end) = (0u64, false, false);
     let mut spans = Vec::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
@@ -219,10 +255,11 @@ fn parse_hex(text: &str) -> Result<Vec<Range<u64>>, String> {
             } else {
                 length
             };
-            spans.push(address..address + first);
+            let mut data: Vec<_> = (4..4 + length as usize).map(byte).collect();
             if first < length {
-                spans.push(base..base + length - first)
+                spans.push((base, data.split_off(first as usize)));
             }
+            spans.push((address, data));
         } else {
             if offset != 0 || [0, 0, 2, 4, 2, 4].get(kind as usize) != Some(&length) {
                 return Err(fail("记录类型、地址或长度错误"));
@@ -243,42 +280,49 @@ fn parse_hex(text: &str) -> Result<Vec<Range<u64>>, String> {
     if spans.is_empty() {
         return Err("HEX 没有固件数据".into());
     }
-    spans.sort_unstable_by_key(|r| r.start);
-    let mut ranges = Vec::<Range<u64>>::new();
-    for span in spans {
-        if let Some(last) = ranges.last_mut() {
-            if span.start < last.end {
-                return Err(format!("HEX 地址重叠 · {}", hex(span.start, true)));
+    spans.sort_unstable_by_key(|(address, _)| *address);
+    let mut blocks = Vec::<(u64, Vec<u8>)>::new();
+    for (start, data) in spans {
+        if let Some((address, bytes)) = blocks.last_mut() {
+            let end = *address + bytes.len() as u64;
+            if start < end {
+                return Err(format!("HEX 地址重叠 · {}", hex(start, true)));
             }
-            if span.start == last.end {
-                last.end = span.end;
+            if start == end {
+                bytes.extend(data);
                 continue;
             }
         }
-        ranges.push(span);
+        blocks.push((start, data));
     }
-    Ok(ranges)
+    Ok(blocks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SPARSE: &str = ":020000040800F2\n:0410000001020304E2\n:0400000001020304F2\n:00000001FF";
+    const SPARSE: &str = ":020000040800F2\n:0410000005060708D2\n:0400000001020304F2\n:00000001FF";
     #[test]
     fn intel_segment_wrap_linear_carry_and_entry_records() {
         let wrap = ":020000021000EC\n:02FFFF000102FD\n:0400000300000000F9\n:00000001FF";
         assert_eq!(
             parse_hex(wrap).unwrap(),
-            [0x10000..0x10001, 0x1FFFF..0x20000]
+            [(0x10000, vec![2]), (0x1FFFF, vec![1])]
         );
         let linear = ":020000040800F2\n:02FFFF000102FD\n:0400000508000001EE\n:00000001FF";
-        assert_eq!(
-            parse_hex(linear).unwrap().as_slice(),
-            std::slice::from_ref(&(0x0800FFFF..0x08010001))
-        );
+        assert_eq!(parse_hex(linear).unwrap(), [(0x0800FFFF, vec![1, 2])]);
         let top = ":02000004FFFFFC\n:01FFFF000100\n:00000001FF";
-        assert_eq!(parse_hex(top).unwrap()[0].end, 1u64 << 32);
+        assert_eq!(
+            Firmware::intel_hex("top.hex".into(), top).unwrap().end(),
+            Some(1u64 << 32)
+        );
         assert!(parse_hex(&top.replace(":01FFFF000100", ":02FFFF000102FD")).is_err());
+    }
+
+    #[test]
+    fn adjacent_records_merge_in_address_order() {
+        let reversed = ":020002000304F5\n:020000000102FB\n:00000001FF";
+        assert_eq!(parse_hex(reversed).unwrap(), [(0, vec![1, 2, 3, 4])]);
     }
     #[test]
     fn bin_and_sparse_hex_file_import_aligns_after_highest_address() {
@@ -288,19 +332,42 @@ mod tests {
         let intel = dir.join("app.HEX");
         fs::write(&binary, [1, 2, 3]).unwrap();
         fs::write(&intel, SPARSE).unwrap();
-        let files = Firmware::load(vec![intel.clone(), binary.clone()], true, STM_BASE).unwrap();
+        let mut files =
+            Firmware::load(vec![intel.clone(), binary.clone()], true, STM_BASE).unwrap();
         assert_eq!(files[0].bytes, 8);
         assert_eq!(files[1].address, "0x08001400");
-        assert_eq!(Layout::check(3, files.iter()).bytes, 11);
         assert!(Firmware::load(vec![intel.clone()], false, 0).is_err());
         fs::remove_file(binary).unwrap();
         fs::remove_file(intel).unwrap();
         fs::remove_dir(dir).unwrap();
+
+        files[1].address = "0x08000400".into();
+        let layout = Layout::check(3, None, files.iter());
+        assert_eq!(layout.bytes, 11);
+        let segments = layout.segments(files.iter());
+        assert_eq!(
+            segments
+                .iter()
+                .map(|s| (s.row, s.address, &*s.data))
+                .collect::<Vec<_>>(),
+            [
+                (0, 0x08000000, &[1, 2, 3, 4][..]),
+                (1, 0x08000400, &[1, 2, 3][..]),
+                (0, 0x08001000, &[5, 6, 7, 8][..]),
+            ]
+        );
+        assert!(Arc::ptr_eq(&segments[1].data, &files[1].data[0]));
+        files[0].selected = false;
+        let selected = Layout::check(3, None, files.iter()).segments(files.iter());
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].row, 1);
     }
     #[test]
     fn validates_checksum_structure_and_sparse_addresses() {
         assert_eq!(
-            parse_hex(SPARSE).unwrap(),
+            Firmware::intel_hex("app.hex".into(), SPARSE)
+                .unwrap()
+                .segments,
             [STM_BASE..STM_BASE + 4, STM_BASE + 0x1000..STM_BASE + 0x1004]
         );
         assert!(
@@ -311,7 +378,7 @@ mod tests {
         assert!(parse_hex(&SPARSE.replace(":00000001FF", "")).is_err());
         assert!(parse_hex(&format!("{SPARSE}\n:00000001FF")).is_err());
         assert!(
-            parse_hex(&SPARSE.replace(":0410000001020304E2", ":0400000001020304F2"))
+            parse_hex(&SPARSE.replace(":0410000005060708D2", ":0400000001020304F2"))
                 .unwrap_err()
                 .contains("重叠")
         );
@@ -319,19 +386,43 @@ mod tests {
     #[test]
     fn bounds_and_gaps_follow_model_and_selection() {
         let mut files = [
-            Firmware::bin("data.bin".into(), 1024, STM_BASE + 1024, true),
-            Firmware::bin("app.hex".into(), 8, STM_BASE, true),
+            Firmware::bin("data.bin".into(), vec![0; 1024], STM_BASE + 1024, true),
+            Firmware::intel_hex("app.hex".into(), SPARSE).unwrap(),
         ];
-        files[1].segments = parse_hex(SPARSE).unwrap();
-        assert!(Layout::check(3, files.iter()).error().is_none());
+        assert!(Layout::check(3, None, files.iter()).error().is_none());
         files[0].address = "0x08001000".into();
-        assert_eq!(Layout::check(3, files.iter()).error(), Some("固件地址重叠"));
+        assert_eq!(
+            Layout::check(3, None, files.iter()).error(),
+            Some("固件地址重叠")
+        );
         files[0].address = "0x0800FC00".into();
-        assert!(Layout::check(3, files.iter()).error().is_none());
-        files[0].bytes += 1;
-        assert!(Layout::check(3, files.iter()).error().is_some());
-        assert!(Layout::check(4, files.iter()).error().is_none());
+        assert!(Layout::check(3, None, files.iter()).error().is_none());
+        files[0].address = "0x0800FC01".into();
+        assert!(
+            Layout::check(3, Some(16 << 20), files.iter())
+                .error()
+                .is_some()
+        );
+        assert!(Layout::check(4, None, files.iter()).error().is_none());
         files[0].selected = false;
-        assert!(Layout::check(3, files.iter()).error().is_none());
+        assert!(Layout::check(3, None, files.iter()).error().is_none());
+    }
+
+    #[test]
+    fn esp_uses_detected_capacity_or_full_address_space() {
+        let capacity = Some(16 << 20);
+        let mut files = [Firmware::bin(
+            "app.bin".into(),
+            vec![0, 1],
+            0x00FF_FFFE,
+            false,
+        )];
+        assert!(Layout::check(0, capacity, files.iter()).error().is_none());
+        files[0].address = "0x00FFFFFF".into();
+        assert!(Layout::check(0, capacity, files.iter()).error().is_some());
+        files[0].address = "0xFFFFFFFE".into();
+        assert!(Layout::check(0, None, files.iter()).error().is_none());
+        files[0].address = "0xFFFFFFFF".into();
+        assert!(Layout::check(0, None, files.iter()).error().is_some());
     }
 }

@@ -162,9 +162,85 @@ fn dropdown<T: Copy + PartialEq>(choice: &Choice<T>, width: f32, disabled: bool)
 }
 
 impl FlashView {
+    fn target_picker(&self, m: Metrics, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let owner = cx.entity();
+        let targets = self.targets.clone();
+        let label = if self.scanning {
+            "查找中…"
+        } else if !self.target.is_empty() {
+            &self.target
+        } else if self.swd(cx) {
+            "选择探针"
+        } else {
+            "选择串口"
+        };
+        let trigger = button("flash-target", label.to_owned())
+            .h(px(32.))
+            .px(px(8.))
+            .w(px(if m.body < 540. {
+                92.
+            } else if self.swd(cx) {
+                205.
+            } else {
+                142.
+            }))
+            .justify_between()
+            .border_1()
+            .border_color(rgb(p.line))
+            .child(div().min_w_0().truncate().child(label.to_owned()))
+            .child(icon(CHEVRON, 14., p.sub));
+        if self.busy() || targets.is_empty() {
+            return trigger.cursor_default().tab_stop(false).into_any_element();
+        }
+        gpui_kit::base::Popover::new("flash-target-menu")
+            .anchor(gpui::Anchor::TopRight)
+            .offset(px(5.))
+            .trigger_with(move |_, _, _| trigger.into_any_element())
+            .content(move |_, _, cx| {
+                let popup = cx.weak_entity();
+                let menu = v_flex()
+                    .id("flash-target-options")
+                    .w(px(292.))
+                    .max_h(px(245.))
+                    .overflow_y_scroll()
+                    .p(px(4.))
+                    .bg(rgb(p.surface))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(5.))
+                    .shadow_md()
+                    .children(targets.into_iter().enumerate().map(|(i, port)| {
+                        let owner = owner.clone();
+                        let popup = popup.clone();
+                        let active = owner.read(cx).target == port.name;
+                        button(("flash-port", i), port.label.clone())
+                            .w_full()
+                            .justify_start()
+                            .px(px(8.))
+                            .h(px(32.))
+                            .when(active, |s| s.bg(rgb(p.wash)).text_color(rgb(p.active)))
+                            .hover(|s| s.bg(rgb(p.soft)))
+                            .child(div().truncate().child(port.label))
+                            .on_click(move |_, w, cx| {
+                                let _ = popup.update(cx, |v, cx| v.dismiss(w, cx));
+                                owner.update(cx, |view, cx| {
+                                    if view.target != port.name {
+                                        view.target = port.name.clone();
+                                        view.detected = None;
+                                        view.refresh(cx);
+                                    }
+                                });
+                            })
+                    }));
+                crate::ui::motion::menu(menu)
+            })
+            .into_any_element()
+    }
+
     fn tabs(&self, m: Metrics, cx: &Context<Self>) -> Div {
         let p = palette(cx);
-        let disabled = self.runner.is_some() || self.importing;
+        let disabled = self.busy();
         m.head()
             .child(
                 h_flex()
@@ -187,9 +263,13 @@ impl FlashView {
                                     .text_color(rgb(if active { p.active } else { p.sub }))
                                     .hover(|s| s.text_color(rgb(p.active)))
                                     .child(label)
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.choose(model, cx)),
-                                    )
+                                    .when(!disabled, |s| {
+                                        s.on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.choose(model, cx)
+                                            }),
+                                        )
+                                    })
                             }),
                     )
                     .child(indicator(
@@ -201,6 +281,29 @@ impl FlashView {
                     )),
             )
             .child(spacer())
+            .child(self.target_picker(m, cx))
+            .child(
+                tool("flash-scan", IconName::RefreshCw, "刷新设备", p.sub)
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
+            )
+            .when(!self.stm(), |s| {
+                s.child(
+                    button("flash-detect", "识别芯片")
+                        .h(px(32.))
+                        .px(px(7.))
+                        .text_color(rgb(p.active))
+                        .child("识别")
+                        .when(disabled || self.target.is_empty(), |b| {
+                            b.opacity(0.48).cursor_default().tab_stop(false)
+                        })
+                        .when(!disabled && !self.target.is_empty(), |b| {
+                            b.hover(|s| s.bg(rgb(p.wash))).on_click(
+                                cx.listener(|this, _, window, cx| this.detect(window, cx)),
+                            )
+                        }),
+                )
+            })
             .child(
                 button("flash-add", "添加固件")
                     .px(px(10.))
@@ -237,8 +340,7 @@ impl FlashView {
         let f = self.current();
         let model = f.model;
         let swd = self.swd(cx);
-        let mem = memory(model);
-        let disabled = self.runner.is_some() || self.importing;
+        let disabled = self.busy();
         let tight = m.height < 675.;
         let spacing = if tight {
             6.
@@ -290,7 +392,11 @@ impl FlashView {
                 dropdown(&f.device, select_width, disabled),
                 p,
             ))
-            .child(field_row("预演容量", mono(&size(mem.end - mem.start)), p))
+            .child(field_row(
+                "Flash 容量",
+                mono(&self.capacity().map(size).unwrap_or_else(|| "待识别".into())),
+                p,
+            ))
             .when(self.stm() && !m.stacked, |s| {
                 s.child(field_row("内核", mono(STM_MODELS[model - 3].0), p))
             });
@@ -324,7 +430,7 @@ impl FlashView {
             } else {
                 20.
             }))
-            .when(!m.stacked, |s| s.child(title(SLIDERS, "预演参数", p)))
+            .when(!m.stacked, |s| s.child(title(SLIDERS, "烧录参数", p)))
             .when(self.stm(), |s| {
                 s.child(setting(
                     "烧录方式",
@@ -351,42 +457,50 @@ impl FlashView {
                     ),
                 ))
             })
-            .when(self.stm(), |s| {
-                s.child(setting(
-                    "擦除方式",
-                    dropdown(
-                        &self.erase,
-                        if m.stacked { 110. } else { select_width },
-                        disabled,
-                    ),
-                ))
-            })
+            .child(setting(
+                "擦除方式",
+                dropdown(
+                    &f.erase,
+                    if m.stacked { 110. } else { select_width },
+                    disabled,
+                ),
+            ))
             .children(
-                [("写入后校验", f.verify), ("完成后复位", f.reset)]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (label, checked))| {
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(7.))
-                            .child(label)
-                            .child(
-                                Switch::new(("flash-toggle", i))
-                                    .small()
-                                    .checked(checked)
-                                    .disabled(disabled)
-                                    .accessibility_label(label)
-                                    .on_change(cx.listener(move |this, value: &bool, _, cx| {
-                                        if i == 0 {
-                                            this.current_mut().verify = *value
-                                        } else {
-                                            this.current_mut().reset = *value
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                    }),
+                [
+                    ("写入后校验", f.verify),
+                    (
+                        if self.stm() && !swd {
+                            "完成后运行"
+                        } else {
+                            "完成后复位"
+                        },
+                        f.reset,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, checked))| {
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(7.))
+                        .child(label)
+                        .child(
+                            Switch::new(("flash-toggle", i))
+                                .small()
+                                .checked(checked)
+                                .disabled(disabled)
+                                .accessibility_label(label)
+                                .on_change(cx.listener(move |this, value: &bool, _, cx| {
+                                    if i == 0 {
+                                        this.current_mut().verify = *value
+                                    } else {
+                                        this.current_mut().reset = *value
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                }),
             );
         let side = v_flex()
             .id("flash-device")

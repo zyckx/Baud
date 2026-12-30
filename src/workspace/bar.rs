@@ -28,8 +28,8 @@ fn tool_spec(id: &str) -> (&'static str, IconName) {
         "drawerToggle" => ("切换右栏", IconName::PanelRightClose),
         "holdWave" => ("暂停波形", PAUSE),
         "csv" => ("导出 CSV", DOWNLOAD),
-        "fvDownload" => ("导出预演日志", DOWNLOAD),
-        "fvClear" => ("清空预演日志", TRASH),
+        "fvDownload" => ("导出烧录日志", DOWNLOAD),
+        "fvClear" => ("清空烧录日志", TRASH),
         "helpKeys" => ("快捷键", IconName::Keyboard),
         _ => ("切换主题", MOON),
     }
