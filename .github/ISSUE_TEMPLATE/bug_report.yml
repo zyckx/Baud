@@ -1,0 +1,18 @@
+name: 问题反馈
+description: 提供最小复现步骤，帮助定位串口、界面或构建问题。
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: 版本与运行环境
+      placeholder: Baud 0.3.0，Windows 11 x64，屏幕缩放 125%
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 连接问题请写明设备类型、串口参数和脱敏后的收发字节。
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果与实际表现
+      description: 可以附上截图或最小日志片段，去掉串口数据里的私人信息和密钥。
