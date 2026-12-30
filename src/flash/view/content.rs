@@ -8,6 +8,14 @@ impl FlashView {
         if !self.current().files[i].file.selected {
             return ("已跳过", p.sub);
         }
+        if !self.uses_files() {
+            return ("待烧录", p.sub);
+        }
+        if matches!(self.request, Some(readback::Request::Verify))
+            && matches!(self.phase, Phase::Done | Phase::Resetting)
+        {
+            return ("已校验", p.green);
+        }
         match self.phase {
             Phase::Writing(row) if row == i => ("写入中", p.active),
             Phase::WritingAll => ("写入中", p.active),
@@ -47,7 +55,9 @@ impl FlashView {
             .h(px(if m.short { 47. } else { 55. }))
             .when(
                 self.phase == Phase::Writing(i)
-                    || (selected && matches!(self.phase, Phase::Verifying | Phase::WritingAll)),
+                    || (self.uses_files()
+                        && selected
+                        && matches!(self.phase, Phase::Verifying | Phase::WritingAll)),
                 |s| s.bg(rgb(p.wash)),
             )
             .when(!disabled, |s| s.hover(|s| s.bg(rgb(p.soft))))
@@ -148,7 +158,7 @@ impl FlashView {
                     .filter(|(_, (_, r))| detected.is_some() && flash.contains(&r.start))
                     .map(|(k, (i, r))| {
                         let bad = self.layout.issues[*i].is_some();
-                        let done = self.phase == Phase::Done;
+                        let done = self.uses_files() && self.phase == Phase::Done;
                         let color = if bad {
                             p.error
                         } else if done {
@@ -350,19 +360,16 @@ impl FlashView {
     pub(super) fn footer(&self, m: Metrics, cx: &Context<Self>) -> Div {
         let p = palette(cx);
         let running = self.runner.is_some();
-        let disabled = self.phase == Phase::Stopping
-            || (!running
-                && (self.busy()
-                    || self.target_error(cx).is_some()
-                    || self.layout.error().is_some()
-                    || self.layout.picks.is_empty()));
+        let unavailable = self.busy() || self.target_error(cx).is_some();
+        let no_files = self.layout.error().is_some() || self.layout.picks.is_empty();
+        let disabled = self.phase == Phase::Stopping || (!running && (unavailable || no_files));
         let color = match self.phase {
             Phase::Done => p.green,
             Phase::Stopped => p.warning,
             Phase::Failed => p.error,
             _ => p.active,
         };
-        let ink = if self.layout.error().is_some() {
+        let ink = if self.uses_files() && self.layout.error().is_some() {
             p.error
         } else if matches!(self.phase, Phase::Done | Phase::Stopped | Phase::Failed) {
             color
@@ -370,22 +377,44 @@ impl FlashView {
             p.fg
         };
         let label = if running {
-            "停止烧录"
+            format!("停止{}", self.operation())
         } else {
-            "开始烧录"
+            "开始烧录".into()
         };
         let fg = if running { p.error } else { 0xffffff };
-        h_flex()
+        let action = |id: &'static str, label: &'static str, glyph: IconName, off: bool| {
+            button(id, label)
+                .h(px(34.))
+                .px(px(if m.narrow { 8. } else { 12. }))
+                .gap(px(5.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .text_color(rgb(p.fg))
+                .when(!m.narrow, |b| b.child(icon(glyph, 15., p.sub)))
+                .child(label)
+                .when(off, |s| s.opacity(0.45).tab_stop(false).cursor_default())
+                .when(!off, |s| {
+                    s.hover(|s| s.bg(rgb(p.soft)))
+                        .on_click(cx.listener(move |this, _, w, cx| match id {
+                            "read-range" => this.read_dialog(w, cx),
+                            "full-backup" => this.save_read(None, cx),
+                            _ => {
+                                this.start(this.job(true, cx), Some(readback::Request::Verify), cx)
+                            }
+                        }))
+                })
+        };
+        v_flex()
             .w_full()
             .px(px(m.pad))
-            .py(px(if m.short { 13. } else { 16. }))
-            .gap(px(24.))
+            .py(px(if m.short { 9. } else { 14. }))
+            .gap(px(if m.short { 9. } else { 13. }))
             .flex_shrink_0()
             .border_t_1()
             .border_color(rgb(p.line))
             .child(
                 v_flex()
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .gap(px(8.))
                     .child(
@@ -418,22 +447,46 @@ impl FlashView {
                     ),
             )
             .child(
-                button("flash-start", label)
-                    .h(px(38.))
-                    .px(px(19.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .bg(rgb(if running { p.soft } else { BRAND }))
-                    .text_color(rgb(fg))
-                    .child(icon(if running { STOP } else { BOLT }, 16., fg))
-                    .child(label)
-                    .when(disabled, |s| {
-                        s.cursor_default().opacity(0.48).tab_stop(false)
-                    })
-                    .when(!disabled, |s| {
-                        s.hover(|s| s.bg(rgb(if running { p.line } else { 0x1746c9 })))
-                            .on_click(cx.listener(|this, _, w, cx| this.toggle(w, cx)))
-                    }),
+                h_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .child(action(
+                        "read-range",
+                        "读取固件",
+                        IconName::FileDown,
+                        unavailable,
+                    ))
+                    .child(action(
+                        "full-backup",
+                        "完整备份",
+                        IconName::HardDrive,
+                        unavailable,
+                    ))
+                    .child(spacer())
+                    .child(action(
+                        "verify-device",
+                        "校验固件",
+                        IconName::CircleCheck,
+                        unavailable || no_files,
+                    ))
+                    .child(
+                        button("flash-start", label.clone())
+                            .h(px(34.))
+                            .px(px(if m.narrow { 12. } else { 17. }))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .bg(rgb(if running { p.soft } else { BRAND }))
+                            .text_color(rgb(fg))
+                            .child(icon(if running { STOP } else { BOLT }, 16., fg))
+                            .child(label)
+                            .when(disabled, |s| {
+                                s.cursor_default().opacity(0.48).tab_stop(false)
+                            })
+                            .when(!disabled, |s| {
+                                s.hover(|s| s.bg(rgb(if running { p.line } else { 0x1746c9 })))
+                                    .on_click(cx.listener(|this, _, w, cx| this.toggle(w, cx)))
+                            }),
+                    ),
             )
     }
 }

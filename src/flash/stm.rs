@@ -1,10 +1,11 @@
 use super::{
     MODELS,
-    firmware::STM_MODELS,
+    firmware::{STM_BASE, STM_MODELS},
     program::{Job, Reporter, Segment, Stage},
+    readback,
 };
 use std::{
-    env,
+    env, fs,
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -13,6 +14,7 @@ use std::{
 };
 
 const INSTALL: &str = "未找到 STM32CubeProgrammer，请安装 ST 官方工具或设置 STM32_PROGRAMMER_CLI";
+const UART_RUN: [&str; 2] = ["-g", "0x08000000"];
 
 fn programmer() -> Result<Command, String> {
     let exe = format!("STM32_Programmer_CLI{}", env::consts::EXE_SUFFIX);
@@ -105,11 +107,92 @@ fn download(cmd: &mut Command, job: &Job, path: &Path) {
     }
     if job.reset {
         if job.probe.is_empty() {
-            cmd.args(["-g", "0x08000000"]);
+            cmd.args(UART_RUN);
         } else {
             cmd.arg("-rst");
         }
     }
+}
+
+fn connect_read(cmd: &mut Command, job: &Job, resume: bool) {
+    connect(cmd, job, resume);
+    if !job.probe.is_empty() {
+        // Leave the running application alone, including on repeated verification reads.
+        cmd.arg("mode=HOTPLUG");
+    }
+}
+
+fn upload(cmd: &mut Command, job: &Job, address: u32, length: u32, path: &Path) {
+    connect_read(cmd, job, true);
+    cmd.arg("-u")
+        .arg(format!("0x{address:08X}"))
+        .arg(format!("0x{length:X}"))
+        .arg(path);
+}
+
+fn read_bin(path: &Path, length: u32) -> Result<Vec<u8>, String> {
+    let data = fs::read(path).map_err(|e| format!("无法读取 STM32 临时 BIN 文件，{e}"))?;
+    if data.len() != length as usize {
+        return Err(format!(
+            "STM32 读回长度不符，预期 {length} 字节，实际 {} 字节",
+            data.len()
+        ));
+    }
+    Ok(data)
+}
+
+struct Reader<'a> {
+    job: &'a Job,
+    report: &'a Reporter,
+}
+
+impl readback::Reader for Reader<'_> {
+    fn read(&mut self, address: u32, length: u32) -> Result<Vec<u8>, String> {
+        self.report.check()?;
+        // Give each upload a fresh, nonexistent destination, even on a second pass.
+        let dir = tempfile::tempdir().map_err(|e| format!("无法创建 STM32 临时目录，{e}"))?;
+        let path = dir.path().join("read.bin");
+        let mut cmd = programmer()?;
+        upload(&mut cmd, self.job, address, length, &path);
+        let device = run(cmd, self.report, 0)?;
+        if device.id.is_some() {
+            device.check_model(self.job.model)?;
+        }
+        device.read_capacity(self.job.model)?;
+        read_bin(&path, length)
+    }
+}
+
+pub(super) fn inspect(
+    job: &Job,
+    request: &readback::Request,
+    report: &Reporter,
+) -> Result<(), String> {
+    report.check()?;
+    report.stage(Stage::Connecting);
+    let mut identify = programmer()?;
+    connect_read(&mut identify, job, false);
+    let device = run(identify, report, 0)?;
+    let id = device.check_model(job.model)?;
+    let capacity = device.read_capacity(job.model)?;
+    report.detected(job.model, capacity);
+    report.log(format!("已识别 STM32 设备 ID 0x{id:03X}"));
+    readback::transfer(
+        job,
+        request,
+        report,
+        STM_BASE..STM_BASE + capacity,
+        &mut Reader { job, report },
+    )?;
+    if job.reset && job.probe.is_empty() {
+        report.check()?;
+        report.stage(Stage::Resetting);
+        let mut cmd = programmer()?;
+        connect(&mut cmd, job, true);
+        cmd.args(UART_RUN);
+        run(cmd, report, 0).map_err(|e| format!("读取已完成，启动应用失败，{e}"))?;
+    }
+    Ok(())
 }
 
 pub(super) fn flash(job: &Job, report: &Reporter) -> Result<(), String> {
@@ -187,6 +270,18 @@ struct Output {
 }
 
 impl Output {
+    fn read_capacity(&self, model: usize) -> Result<u64, String> {
+        let expected = STM_MODELS[model - 3].1;
+        let actual = self.capacity_kb.unwrap_or(expected);
+        if actual != expected {
+            return Err(format!(
+                "设备闪存为 {actual} KB，与 {} 的 {expected} KB 不匹配",
+                MODELS[model]
+            ));
+        }
+        Ok(actual * 1024)
+    }
+
     fn check_model(&self, model: usize) -> Result<u16, String> {
         let id = self
             .id
@@ -219,20 +314,26 @@ impl Output {
             || line.contains("error :")
             || line.contains("failed to ")
             || line.trim_end().ends_with("failed")
+            || line.contains("under read out protection")
+            || line.contains("readout protection is active")
+            || line.contains("readout protection is enabled")
         {
-            self.error.get_or_insert(if line.contains("protect") {
-                "STM32 闪存受保护"
-            } else if line.contains("verif") {
-                "STM32 校验失败"
-            } else if line.contains("erase") {
-                "STM32 擦除失败"
-            } else if line.contains("reset") || line.contains("start operation") {
-                "STM32 复位或启动失败"
-            } else if total == 0 {
-                "无法连接 STM32，请检查接线、端口和启动模式"
-            } else {
-                "STM32 烧录失败，请检查连接和写保护状态"
-            });
+            self.error
+                .get_or_insert(if line.contains("protect") || line.contains("rdp") {
+                    "STM32 闪存受保护"
+                } else if line.contains("upload") || line.contains("read memory") {
+                    "STM32 读取失败，请检查连接和读保护状态"
+                } else if line.contains("verif") {
+                    "STM32 校验失败"
+                } else if line.contains("erase") {
+                    "STM32 擦除失败"
+                } else if line.contains("reset") || line.contains("start operation") {
+                    "STM32 复位或启动失败"
+                } else if total == 0 {
+                    "无法连接 STM32，请检查接线、端口和启动模式"
+                } else {
+                    "STM32 烧录失败，请检查连接和写保护状态"
+                });
         }
         if let Some((key, value)) = line.split_once(':') {
             let value = value.trim();
@@ -342,9 +443,8 @@ mod tests {
         cmd.get_args().map(|arg| arg.to_str().unwrap()).collect()
     }
 
-    #[test]
-    fn uses_selected_transport_and_only_requested_actions() {
-        let mut job = Job {
+    fn uart_job() -> Job {
+        Job {
             model: 4,
             port: "COM12".into(),
             baud: 57600,
@@ -354,7 +454,72 @@ mod tests {
             verify: false,
             reset: false,
             segments: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn readback_resumes_uart_and_keeps_swd_in_hotplug_mode() {
+        let mut job = uart_job();
+        job.erase_all = true;
+        job.verify = true;
+        job.reset = true;
+        let uart = [
+            "-c",
+            "port=COM12",
+            "br=57600",
+            "P=EVEN",
+            "db=8",
+            "sb=1",
+            "fc=OFF",
+        ];
+        let mut initial = Command::new("fixture");
+        connect_read(&mut initial, &job, false);
+        assert_eq!(args(&initial), uart);
+        let path = Path::new("my read.bin");
+        let read = ["-u", "0x0801FE00", "0x200", "my read.bin"];
+        for _ in 0..2 {
+            let mut cmd = Command::new("fixture");
+            upload(&mut cmd, &job, 0x0801_fe00, 512, path);
+            assert_eq!(args(&cmd), [&uart[..], &["noinit=1"], &read[..]].concat());
+        }
+
+        job.probe = "00001234".into();
+        let swd = ["-c", "port=SWD", "sn=00001234", "freq=2400", "mode=HOTPLUG"];
+        let mut initial = Command::new("fixture");
+        connect_read(&mut initial, &job, false);
+        assert_eq!(args(&initial), swd);
+        let mut cmd = Command::new("fixture");
+        upload(&mut cmd, &job, 0x0801_fe00, 512, path);
+        assert_eq!(args(&cmd), [&swd[..], &read[..]].concat());
+    }
+
+    #[test]
+    fn whole_chip_read_uses_known_capacity_and_rejects_conflicts() {
+        let (report, _rx) = channel();
+        let mut device = Output::default();
+        assert_eq!(device.read_capacity(3), Ok(64 * 1024));
+        device.line(b"Flash size : 128 KBytes", &report, 0);
+        let mismatch = device.read_capacity(3).unwrap_err();
+        assert!(mismatch.contains("128 KB") && mismatch.contains("64 KB"));
+        assert!(device.read_capacity(4).is_err());
+        device.line(b"Flash size : 1 MBytes", &report, 0);
+        assert_eq!(device.read_capacity(5), Ok(1024 * 1024));
+    }
+
+    #[test]
+    fn requires_a_complete_bin_for_every_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("read.bin");
+        assert!(read_bin(&path, 3).is_err());
+        fs::write(&path, [0x00, 0x40, 0xff]).unwrap();
+        assert!(read_bin(&path, 2).is_err());
+        assert!(read_bin(&path, 4).is_err());
+        assert_eq!(read_bin(&path, 3).unwrap(), [0x00, 0x40, 0xff]);
+    }
+
+    #[test]
+    fn uses_selected_transport_and_only_requested_actions() {
+        let mut job = uart_job();
         let mut identify = Command::new("fixture");
         connect(&mut identify, &job, false);
         let uart = [
@@ -407,6 +572,10 @@ mod tests {
     fn streams_cli_progress_and_stops_on_failure_or_cancellation() {
         const CASE: &str = "BAUD_TEST_STM_CLI";
         if let Ok(case) = env::var(CASE) {
+            if case == "protected" {
+                eprintln!("Warning: The device is under Read Out Protection");
+                return;
+            }
             println!("Device ID : 0x431\nFlash size : 512 KBytes\nDownload in Progress:");
             if case == "wait" {
                 thread::sleep(Duration::from_secs(5));
@@ -437,6 +606,10 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Event::Progress(64))));
         assert!(matches!(rx.try_recv(), Ok(Event::Progress(128))));
         assert!(run(fixture("error"), &report, 128).is_err());
+        assert_eq!(
+            run(fixture("protected"), &report, 0).err().as_deref(),
+            Some("STM32 闪存受保护")
+        );
         let (report, rx) = channel();
         let cmd = fixture("wait");
         let task = thread::spawn(move || run(cmd, &report, 128));

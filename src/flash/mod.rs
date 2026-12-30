@@ -1,6 +1,7 @@
 mod esp;
 mod firmware;
 mod program;
+mod readback;
 mod stm;
 mod view;
 
@@ -153,6 +154,8 @@ pub struct FlashView {
     file_scroll: ScrollHandle,
     importing: bool,
     runner: Option<Task<()>>,
+    request: Option<readback::Request>,
+    total: u64,
     stop: Arc<std::sync::atomic::AtomicBool>,
     phase: Phase,
     progress: f32,
@@ -201,6 +204,8 @@ impl FlashView {
             file_scroll: ScrollHandle::new(),
             importing: false,
             runner: None,
+            request: None,
+            total: 0,
             phase: Phase::Ready,
             progress: 0.,
         }
@@ -375,6 +380,7 @@ impl FlashView {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.check_layout();
+        self.request = None;
         self.phase = Phase::Ready;
         self.progress = 0.;
         cx.notify();

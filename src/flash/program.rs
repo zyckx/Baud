@@ -1,4 +1,5 @@
 use super::*;
+use readback::Request;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone)]
@@ -25,6 +26,7 @@ pub(super) struct Job {
 pub(super) enum Stage {
     Ready,
     Connecting,
+    Reading,
     Erasing,
     Writing(usize),
     WritingAll,
@@ -38,6 +40,7 @@ pub(super) enum Stage {
 
 pub(super) enum Event {
     Detected(usize, u64),
+    Total(u64),
     Stage(Stage),
     Progress(u64),
     Log(String),
@@ -61,6 +64,9 @@ pub(super) fn channel() -> (Reporter, async_channel::Receiver<Event>) {
 }
 
 impl Reporter {
+    pub fn total(&self, bytes: u64) {
+        let _ = self.tx.try_send(Event::Total(bytes));
+    }
     pub fn detected(&self, model: usize, capacity: u64) {
         let _ = self.tx.try_send(Event::Detected(model, capacity));
     }
@@ -78,7 +84,7 @@ impl Reporter {
     }
     pub fn check(&self) -> Result<(), String> {
         if self.cancelled() {
-            Err("已停止烧录".into())
+            Err("任务已停止".into())
         } else {
             Ok(())
         }
@@ -93,19 +99,10 @@ use gpui_kit::component::{
 };
 
 impl FlashView {
-    pub(super) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.runner.is_some() {
-            self.stop.store(true, Ordering::Relaxed);
-            self.phase = Stage::Stopping;
-            cx.notify();
-            return;
-        }
-        if let Some(error) = self.target_error(cx) {
-            return feedback(error, true, cx);
-        }
+    pub(super) fn job(&self, with_files: bool, cx: &App) -> Job {
         let f = self.current();
         let swd = self.swd(cx);
-        let job = Job {
+        Job {
             model: f.model,
             port: if swd {
                 String::new()
@@ -127,8 +124,26 @@ impl FlashView {
             erase_all: f.erase.value(cx),
             verify: f.verify,
             reset: f.reset,
-            segments: self.layout.segments(f.files.iter().map(|e| &e.file)),
-        };
+            segments: if with_files {
+                self.layout.segments(f.files.iter().map(|e| &e.file))
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    pub(super) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.runner.is_some() {
+            self.stop.store(true, Ordering::Relaxed);
+            self.phase = Stage::Stopping;
+            cx.notify();
+            return;
+        }
+        if let Some(error) = self.target_error(cx) {
+            return feedback(error, true, cx);
+        }
+        let f = self.current();
+        let job = self.job(true, cx);
         let title = format!("{} · {}", MODELS[f.model], self.target);
         let summary = format!(
             "{} · {} 个固件 · {}",
@@ -209,14 +224,14 @@ impl FlashView {
                                 .label("确认烧录")
                                 .on_click(move |_, w, cx| {
                                     w.close_dialog(cx);
-                                    owner.update(cx, |this, cx| this.start(job.clone(), cx));
+                                    owner.update(cx, |this, cx| this.start(job.clone(), None, cx));
                                 }),
                         ),
                 )
         });
     }
 
-    fn start(&mut self, job: Job, cx: &mut Context<Self>) {
+    pub(super) fn start(&mut self, job: Job, request: Option<Request>, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -227,31 +242,38 @@ impl FlashView {
         self.stop = report.stop.clone();
         self.phase = Stage::Connecting;
         self.progress = 0.;
+        self.request = request.clone();
+        self.total = self.layout.bytes;
         self.write(
             "INFO",
             format!(
                 "连接 {} · {} · {}",
                 MODELS[job.model],
                 self.link(cx),
-                if job.erase_all {
+                if let Some(req) = &request {
+                    req.label()
+                } else if job.erase_all {
                     "整片擦除"
                 } else {
                     "按需擦除"
                 }
             ),
         );
-        for i in self.layout.picks.clone() {
-            let file = &self.current().files[i].file;
-            self.write(
-                "INFO",
-                format!("{} → {} · {}", file.name, file.address, size(file.bytes)),
-            );
+        if self.uses_files() {
+            for i in self.layout.picks.clone() {
+                let file = &self.current().files[i].file;
+                self.write(
+                    "INFO",
+                    format!("{} · {} · {}", file.name, file.address, size(file.bytes)),
+                );
+            }
         }
         let worker = cx.background_spawn(async move {
-            if job.model < 3 {
-                esp::flash(&job, &report)
-            } else {
-                stm::flash(&job, &report)
+            match (job.model < 3, request) {
+                (true, None) => esp::flash(&job, &report),
+                (false, None) => stm::flash(&job, &report),
+                (true, Some(req)) => esp::inspect(&job, &req, &report),
+                (false, Some(req)) => stm::inspect(&job, &req, &report),
             }
         });
         self.runner = Some(cx.spawn(async move |this, cx| {
@@ -259,6 +281,7 @@ impl FlashView {
                 if this
                     .update(cx, |view, cx| {
                         match event {
+                            Event::Total(bytes) => view.total = bytes,
                             Event::Detected(model, capacity) => {
                                 view.detected = Some((model, capacity));
                                 view.check_layout();
@@ -276,8 +299,8 @@ impl FlashView {
                             }
                             Event::Stage(_) => {}
                             Event::Progress(bytes) => {
-                                view.progress = (bytes as f32 / view.layout.bytes as f32)
-                                    .clamp(view.progress, 0.99)
+                                view.progress =
+                                    (bytes as f32 / view.total as f32).clamp(view.progress, 0.99)
                             }
                         }
                         cx.notify();
@@ -294,15 +317,12 @@ impl FlashView {
                     Ok(()) => {
                         view.phase = Stage::Done;
                         view.progress = 1.;
-                        let verified = if view.current().verify {
+                        let verified = if view.request.is_none() && view.current().verify {
                             " · 校验通过"
                         } else {
                             ""
                         };
-                        view.write(
-                            "OK",
-                            format!("烧录完成 · {}{verified}", size(view.layout.bytes)),
-                        );
+                        view.write("OK", format!("{}{verified}", view.status(cx)));
                     }
                     Err(e) if view.phase == Stage::Stopping => {
                         view.phase = Stage::Stopped;
@@ -320,6 +340,14 @@ impl FlashView {
         cx.notify();
     }
 
+    pub(super) fn uses_files(&self) -> bool {
+        matches!(self.request, None | Some(Request::Verify))
+    }
+
+    pub(super) fn operation(&self) -> &'static str {
+        self.request.as_ref().map_or("烧录", Request::label)
+    }
+
     pub(super) fn status(&self, cx: &App) -> String {
         if self.scanning {
             return "正在查找设备…".into();
@@ -327,7 +355,12 @@ impl FlashView {
         if self.detecting {
             return format!("正在识别 {}…", self.target);
         }
-        let total = size(self.layout.bytes);
+        let total = size(if self.phase == Stage::Ready {
+            self.layout.bytes
+        } else {
+            self.total
+        });
+        let operation = self.operation();
         match self.phase {
             Stage::Ready => {
                 if let Some(e) = self.layout.error().or_else(|| self.target_error(cx)) {
@@ -340,16 +373,132 @@ impl FlashView {
                 }
             }
             Stage::Connecting => "正在连接设备…".into(),
+            Stage::Reading => format!("正在{operation} · {total}"),
             Stage::Erasing => "正在擦除…".into(),
             Stage::Writing(i) => format!("正在写入 {}", self.current().files[i].file.name),
             Stage::WritingAll => "正在写入固件…".into(),
             Stage::Verifying => "正在校验…".into(),
             Stage::Resetting => "正在启动芯片…".into(),
             Stage::Stopping => "正在停止…".into(),
-            Stage::Stopped => "烧录已停止".into(),
-            Stage::Failed => "烧录失败".into(),
-            Stage::Done => format!("烧录完成 · {total}"),
+            Stage::Stopped => format!("{operation}已停止"),
+            Stage::Failed => format!("{operation}失败"),
+            Stage::Done if matches!(self.request, Some(Request::Verify)) => {
+                format!("校验通过 · {total}")
+            }
+            Stage::Done => format!("{operation}完成 · {total}"),
         }
+    }
+}
+
+impl FlashView {
+    pub(super) fn read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::ui::{
+            controls::field,
+            theme::{MONO, palette},
+        };
+        use gpui_kit::component::{Sizable, input::Input};
+        let flash = memory(self.current().model, self.capacity());
+        let address = field_input("起始地址", &hex(flash.start, self.stm()), window, cx);
+        let length = field_input("读取长度", "4096", window, cx);
+        let target = format!("{} · {}", MODELS[self.current().model], self.target);
+        let owner = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let p = palette(cx);
+            let owner = owner.clone();
+            let address = address.clone();
+            let length = length.clone();
+            let flash = flash.clone();
+            let control = |s: &Entity<InputState>, label| {
+                Input::new(s)
+                    .aria_label(label)
+                    .small()
+                    .font_family(MONO)
+                    .h(px(34.))
+            };
+            dialog
+                .title("读取固件")
+                .width(px(422.))
+                .centered()
+                .entrance(crate::ui::motion::dialog(cx))
+                .text_size(px(14.))
+                .child(div().text_color(rgb(p.sub)).child(target.clone()))
+                .child(
+                    h_flex()
+                        .mt(px(14.))
+                        .gap(px(12.))
+                        .child(field("起始地址", control(&address, "起始地址"), p))
+                        .child(field("长度（字节）", control(&length, "读取长度"), p)),
+                )
+                .child(
+                    h_flex()
+                        .mt(px(16.))
+                        .gap(px(8.))
+                        .justify_end()
+                        .child(
+                            Button::new("read-dismiss")
+                                .outline()
+                                .label("取消")
+                                .on_click(|_, w, cx| w.close_dialog(cx)),
+                        )
+                        .child(Button::new("read-save").primary().label("保存为").on_click(
+                            move |_, w, cx| {
+                                let range = readback::range(
+                                    &address.read(cx).value(),
+                                    &length.read(cx).value(),
+                                    flash.clone(),
+                                );
+                                owner.update(cx, |this, cx| match range {
+                                    Ok(range) => {
+                                        w.close_dialog(cx);
+                                        this.save_read(Some(range), cx);
+                                    }
+                                    Err(e) => feedback(e, true, cx),
+                                });
+                            },
+                        )),
+                )
+        });
+    }
+
+    pub(super) fn save_read(&mut self, range: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        let job = self.job(false, cx);
+        let tag = range
+            .map(|(start, len)| format!("{start:08X}-{len}"))
+            .unwrap_or_else(|| "full".to_string());
+        let name = format!(
+            "{}-{tag}-{}.bin",
+            MODELS[job.model],
+            jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
+        );
+        let picker = cx.prompt_for_new_path(&std::env::home_dir().unwrap_or_default(), Some(&name));
+        self.importing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = picker
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|v| v.map_err(|e| e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                this.importing = false;
+                match result {
+                    Ok(Some(path)) => {
+                        let req = match range {
+                            Some((address, length)) => Request::Read {
+                                address,
+                                length,
+                                path,
+                            },
+                            None => Request::Backup(path),
+                        };
+                        this.start(job, Some(req), cx);
+                    }
+                    Ok(None) => {}
+                    Err(e) => feedback(e, true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

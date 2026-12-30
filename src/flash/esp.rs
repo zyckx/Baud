@@ -54,7 +54,7 @@ fn connect(port: &str, baud: u32, expected: Option<Chip>, verify: bool) -> Resul
         ResetBeforeOperation::DefaultReset,
         baud,
     );
-    // Detection runs entirely in ROM. Only a write job needs the RAM stub.
+    // Detection runs in ROM. Reading and writing flash use the RAM stub.
     Flasher::try_connect(
         connection,
         expected.is_some(),
@@ -104,6 +104,157 @@ pub(super) fn detect(port: &str) -> Result<(usize, u64), String> {
     let info = info?;
     reset.map_err(|e| failure("芯片复位失败", e))?;
     Ok(info)
+}
+
+// Used only to prevent combining data from two boards after a disconnect.
+// The identifier stays in memory and is never included in events or errors.
+#[derive(PartialEq)]
+struct Device {
+    model: usize,
+    capacity: u64,
+    id: String,
+}
+
+impl Device {
+    fn identify(flasher: &mut Flasher) -> Result<Self, String> {
+        let (model, capacity) = identify(flasher)?;
+        let id = flasher
+            .chip()
+            .mac_address(flasher.connection())
+            .map_err(|_| "无法确认 ESP32 设备身份")?;
+        Ok(Self {
+            model,
+            capacity,
+            id,
+        })
+    }
+
+    fn confirm(&self, other: &Self) -> Result<(), String> {
+        if self != other {
+            return Err("重连后的设备与原设备不一致，已停止读取".into());
+        }
+        Ok(())
+    }
+}
+
+struct FlashReader<'a> {
+    link: &'a mut Option<Flasher>,
+    port: &'a str,
+    report: &'a Reporter,
+    device: Device,
+    retries: std::array::IntoIter<u32, 2>,
+}
+
+fn retry_speeds(baud: u32) -> [u32; 2] {
+    [(baud / 2).max(ROM_BAUD), (baud / 4).max(ROM_BAUD)]
+}
+
+impl FlashReader<'_> {
+    fn request<T>(
+        &mut self,
+        mut operation: impl FnMut(&mut Flasher) -> Result<T, espflash::Error>,
+    ) -> Result<T, String> {
+        loop {
+            self.report.check()?;
+            if let Some(flasher) = self.link.as_mut()
+                && let Ok(value) = operation(flasher)
+            {
+                return Ok(value);
+            }
+            self.report.check()?;
+            let baud = self
+                .retries
+                .next()
+                .ok_or("ESP32 读取失败，重试次数已用尽")?;
+            // Drop the previous native handle before reopening the same port.
+            *self.link = None;
+            self.report
+                .log(format!("读取中断，正在以 {baud} baud 重新连接"));
+            std::thread::sleep(Duration::from_millis(200));
+            self.report.check()?;
+            if let Ok(mut flasher) = connect(self.port, baud, Some(CHIPS[self.device.model]), false)
+            {
+                let observed = Device::identify(&mut flasher);
+                *self.link = Some(flasher);
+                self.device.confirm(&observed?)?;
+            }
+        }
+    }
+}
+
+fn read_window(address: u32, length: u32) -> (u32, u32, std::ops::Range<usize>) {
+    let offset = address % SECTOR as u32;
+    let end = offset + length;
+    (
+        address - offset,
+        end.next_multiple_of(SECTOR as u32),
+        offset as usize..end as usize,
+    )
+}
+
+impl super::readback::Reader for FlashReader<'_> {
+    fn read(&mut self, address: u32, length: u32) -> Result<Vec<u8>, String> {
+        // The stub receives full 4 KiB packets. Only the requested bytes are
+        // returned, even for an unaligned range ending at the last flash byte.
+        let (base, count, range) = read_window(address, length);
+        let path = tempfile::NamedTempFile::new()
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
+        self.request(|f| f.read_flash(base, count, SECTOR as u32, 1, path.to_path_buf()))?;
+        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+        if data.len() != count as usize {
+            return Err("Flash 回读长度不符".into());
+        }
+        if range.len() == data.len() {
+            Ok(data)
+        } else {
+            Ok(data[range].to_vec())
+        }
+    }
+
+    fn digest(&mut self, address: u32, length: u32) -> Result<Option<[u8; 16]>, String> {
+        // Never round an MD5 range. Use the caller's byte comparison for tails.
+        if !(address | length).is_multiple_of(4) {
+            return Ok(None);
+        }
+        self.request(|f| f.checksum_md5(address, length))
+            .map(|hash| Some(hash.to_be_bytes()))
+    }
+}
+
+pub(super) fn inspect(
+    job: &Job,
+    request: &super::readback::Request,
+    report: &Reporter,
+) -> Result<(), String> {
+    report.check()?;
+    report.stage(Stage::Connecting);
+    let mut flasher = connect(&job.port, job.baud, Some(CHIPS[job.model]), false)?;
+    let device = Device::identify(&mut flasher);
+    let mut link = Some(flasher);
+    let result = device.and_then(|device| {
+        let capacity = device.capacity;
+        report.detected(device.model, capacity);
+        let mut reader = FlashReader {
+            link: &mut link,
+            port: &job.port,
+            report,
+            device,
+            retries: retry_speeds(job.baud).into_iter(),
+        };
+        super::readback::transfer(job, request, report, 0..capacity, &mut reader)
+    });
+    if job.reset
+        && let Some(mut flasher) = link
+    {
+        report.stage(Stage::Resetting);
+        let reset = flasher
+            .connection()
+            .reset()
+            .map_err(|e| failure("芯片复位失败", e));
+        return result.and(reset);
+    }
+    result
 }
 
 // A complete run of sectors, or all fragments touching one partial sector.
@@ -257,6 +408,75 @@ pub(super) fn flash(job: &Job, report: &Reporter) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn board() -> Device {
+        Device {
+            model: 0,
+            capacity: 16 << 20,
+            id: "first-board".into(),
+        }
+    }
+
+    #[test]
+    fn reconnect_preserves_device_and_limits_speed_fallback() {
+        assert_eq!(retry_speeds(921_600), [460_800, 230_400]);
+        assert_eq!(retry_speeds(115_200), [115_200, 115_200]);
+        let first = board();
+        assert!(first.confirm(&board()).is_ok());
+        for other in [
+            Device {
+                model: 1,
+                ..board()
+            },
+            Device {
+                capacity: 8 << 20,
+                ..board()
+            },
+            Device {
+                id: "replacement".into(),
+                ..board()
+            },
+        ] {
+            let error = first.confirm(&other).unwrap_err();
+            assert!(!error.contains(&first.id) && !error.contains(&other.id));
+        }
+    }
+
+    #[test]
+    fn readback_crops_partial_packets_without_crossing_the_flash_end() {
+        let capacity = 16 << 20;
+        for (address, length) in [
+            (0, 256 * 1024),
+            (4095, 3),
+            (4097, 256 * 1024),
+            (capacity - 7, 7),
+            (capacity - 4097, 4097),
+        ] {
+            let (base, count, range) = read_window(address, length);
+            assert!(base.is_multiple_of(4096) && count.is_multiple_of(4096));
+            assert!(base + count <= capacity);
+            assert_eq!(base + range.start as u32, address);
+            assert_eq!(range.len() as u32, length);
+            assert!(range.end <= count as usize);
+        }
+    }
+
+    #[test]
+    fn unaligned_digest_falls_back_to_exact_byte_comparison() {
+        use super::super::readback::Reader;
+        let (report, rx) = super::super::program::channel();
+        drop(rx);
+        let mut reader = FlashReader {
+            link: &mut None,
+            port: "",
+            report: &report,
+            device: board(),
+            retries: retry_speeds(ROM_BAUD).into_iter(),
+        };
+        assert_eq!(reader.digest(1, 4096), Ok(None));
+        assert_eq!(reader.digest(0, 7), Ok(None));
+        assert!(reader.digest(0, 4096).is_err());
+    }
 
     fn segment(row: usize, address: u32, data: &[u8]) -> Segment {
         Segment {
