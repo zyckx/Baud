@@ -17,6 +17,7 @@ pub(super) struct Desktop {
     pub wide: bool,
     pub side: bool,
     pub bar_open: bool,
+    pub update: super::updates::Status,
     split: Option<(f32, f32)>,
 }
 impl Desktop {
@@ -88,7 +89,7 @@ impl Desktop {
                 if this
                     .update_in(cx, |w, window, cx| {
                         w.desktop.meter.tick();
-                        super::updates::check_if_due(window, cx);
+                        w.check_update(false, window, cx);
                         cx.notify()
                     })
                     .is_err()
@@ -105,6 +106,7 @@ impl Desktop {
             wide: false,
             side: true,
             bar_open: false,
+            update: super::updates::Status::Idle,
             split: None,
         }
     }

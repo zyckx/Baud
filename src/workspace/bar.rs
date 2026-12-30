@@ -1,4 +1,4 @@
-use super::Workspace;
+use super::{Workspace, updates::Status};
 use crate::{
     preferences::Preferences,
     ui::{controls::*, icons::*, motion::indicator, show_notice, theme::*},
@@ -9,7 +9,7 @@ use gpui::{
 use gpui_kit::{
     base::Popover,
     component::{
-        TitleBar, WindowExt,
+        Disableable, TitleBar, WindowExt,
         button::{Button, ButtonVariants},
         checkbox::Checkbox,
         h_flex,
@@ -455,6 +455,43 @@ impl Workspace {
                     body = body.child(line);
                 }
             }
+            let update = &owner.read(cx).desktop.update;
+            let (label, status) = match update {
+                Status::Idle => ("检查更新", String::new()),
+                Status::Checking => ("检查中…", String::new()),
+                Status::Current => ("检查更新", "已是最新版本".into()),
+                Status::Available(version, _) => ("下载更新", format!("新版 v{version}")),
+                Status::Failed => ("重试", "检查失败".into()),
+            };
+            let target = owner.clone();
+            let build = if crate::platform::portable_dir().is_some() {
+                concat!("Baud v", env!("CARGO_PKG_VERSION"), " · 便携版")
+            } else {
+                concat!("Baud v", env!("CARGO_PKG_VERSION"), " · 安装版")
+            };
+            body = body.child(
+                row(build)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.sub))
+                            .mr(px(10.))
+                            .child(status),
+                    )
+                    .child(
+                        Button::new("check-update")
+                            .outline()
+                            .h(px(29.))
+                            .label(label)
+                            .disabled(matches!(update, Status::Checking))
+                            .on_click(move |_, w, cx| {
+                                target.update(cx, |v, cx| match &v.desktop.update {
+                                    Status::Available(_, url) => cx.open_url(url),
+                                    _ => v.check_update(true, w, cx),
+                                })
+                            }),
+                    ),
+            );
             dialog
                 .title("偏好设置")
                 .width(px(442.))
