@@ -11,9 +11,31 @@ pub fn clock() -> String {
         .to_string()
 }
 
+pub fn portable_dir() -> Option<&'static std::path::Path> {
+    static PORTABLE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PORTABLE
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let folder = exe.parent()?;
+            #[cfg(target_os = "macos")]
+            let folder = if folder.ends_with("Contents/MacOS") {
+                folder.ancestors().nth(3)?
+            } else {
+                folder
+            };
+            folder
+                .join("Baud.portable")
+                .is_file()
+                .then(|| folder.join("data"))
+        })
+        .as_deref()
+}
+
 fn storage_file(key: &str) -> Result<std::path::PathBuf, String> {
-    std::env::home_dir()
-        .map(|path| path.join(".serial-gpui").join(format!("{key}.json")))
+    portable_dir()
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|path| path.join(".serial-gpui")))
+        .map(|path| path.join(format!("{key}.json")))
         .ok_or_else(|| "未找到用户目录".to_string())
 }
 
