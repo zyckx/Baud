@@ -1,5 +1,9 @@
 use super::{Direction, Event, Parity, Pin, Receiver, Request, Sender, Settings};
-use futures::{FutureExt, pin_mut, select_biased};
+use futures::{
+    FutureExt,
+    future::{AbortHandle, Abortable},
+    select_biased,
+};
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -63,7 +67,8 @@ pub(super) fn start(
     config: Settings,
     commands: Receiver<Request>,
     events: Sender<Event>,
-) {
+) -> AbortHandle {
+    let (stop, cancellation) = AbortHandle::new_pair();
     spawn_local(async move {
         let parity = match config.parity {
             Parity::None => "none",
@@ -86,7 +91,9 @@ pub(super) fn start(
         .await
         {
             Ok(port) => {
-                let result = pump(&port, commands, &events).await;
+                let result = Abortable::new(pump(&port, commands, &events), cancellation)
+                    .await
+                    .unwrap_or(Ok(()));
                 let closed = port.close().await.map_err(message);
                 result.and(closed)
             }
@@ -94,6 +101,7 @@ pub(super) fn start(
         };
         let _ = events.send(Event::Closed(result)).await;
     });
+    stop
 }
 
 async fn pump(
@@ -108,39 +116,54 @@ async fn pump(
             .map_err(|_| "窗口已关闭".to_string())
     };
     send(Event::Open).await?;
-    loop {
-        // Reuse the outstanding read across writes. A dropped JS promise still consumes bytes.
-        let read = port.read().fuse();
-        pin_mut!(read);
+    // Keep a single outstanding read alive even while the device is applying backpressure.
+    let receive = async {
         loop {
-            select_biased! {
-                command = commands.recv().fuse() => {
-                    if commands.is_closed() {return Ok(());}
-                    match command {
-                        Err(_) => return Ok(()),
-                        Ok(Request::Write(bytes, ack)) => {
-                            if ack.is_closed() {continue;}
-                            port.write(Uint8Array::from(bytes.as_slice())).await.map_err(message)?;
-                            send(Event::Data(Direction::Tx, bytes)).await?;
-                            let _=ack.try_send(());
-                        }
-                        Ok(Request::Signal(pin,level)) => {
-                            let result=port.set_pin(pin==Pin::Dtr,level).await.map_err(message);
-                            send(Event::Signal(pin,level,result)).await?;
-                        }
-                        Ok(Request::ReadPins) => {
-                            let status=port.pins().await.ok().map(|pins|std::array::from_fn(|i| pins.get(i as u32).is_truthy()));
-                            send(Event::Pins(status)).await?;
-                        }
+            let data = port.read().await.map_err(message)?;
+            if data.is_null() {
+                return Err("串口已断开".into());
+            }
+            send(Event::Data(
+                Direction::Rx,
+                data.unchecked_into::<Uint8Array>().to_vec(),
+            ))
+            .await?;
+        }
+    };
+    let transmit = async {
+        while let Ok(request) = commands.recv().await {
+            if commands.is_closed() {
+                break;
+            }
+            match request {
+                Request::Write(bytes, ack) => {
+                    if ack.is_closed() {
+                        continue;
                     }
+                    port.write(Uint8Array::from(bytes.as_slice()))
+                        .await
+                        .map_err(message)?;
+                    send(Event::Data(Direction::Tx, bytes)).await?;
+                    let _ = ack.try_send(());
                 }
-                data = read => {
-                    let data = data.map_err(message)?;
-                    if data.is_null() { return Err("串口已断开".into()); }
-                    send(Event::Data(Direction::Rx, data.unchecked_into::<Uint8Array>().to_vec())).await?;
-                    break;
+                Request::Signal(pin, level) => {
+                    let result = port.set_pin(pin == Pin::Dtr, level).await.map_err(message);
+                    send(Event::Signal(pin, level, result)).await?;
+                }
+                Request::ReadPins => {
+                    let status = port
+                        .pins()
+                        .await
+                        .ok()
+                        .map(|pins| std::array::from_fn(|i| pins.get(i as u32).is_truthy()));
+                    send(Event::Pins(status)).await?;
                 }
             }
         }
+        Ok(())
+    };
+    select_biased! {
+        result = transmit.fuse() => result,
+        result = receive.fuse() => result,
     }
 }

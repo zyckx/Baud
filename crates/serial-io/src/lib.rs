@@ -99,12 +99,16 @@ pub struct Connection {
 }
 
 #[derive(Clone)]
-pub struct Writer(Sender<Request>);
+pub struct Writer {
+    requests: Sender<Request>,
+    #[cfg(target_family = "wasm")]
+    stop: Option<futures::future::AbortHandle>,
+}
 
 impl Writer {
     pub fn try_write(&self, data: Vec<u8>) -> Result<Receiver<()>, &'static str> {
         let (done, ack) = async_channel::bounded(1);
-        self.0
+        self.requests
             .try_send(Request::Write(data, done))
             .map_err(|_| "串口忙，请稍后重试")?;
         Ok(ack)
@@ -113,21 +117,25 @@ impl Writer {
     /// Wait for the transport to finish writing, not just for space in the queue.
     pub async fn write(&self, data: Vec<u8>) -> bool {
         let (done, ack) = async_channel::bounded(1);
-        self.0.send(Request::Write(data, done)).await.is_ok() && ack.recv().await.is_ok()
+        self.requests.send(Request::Write(data, done)).await.is_ok() && ack.recv().await.is_ok()
     }
 
     pub fn signal(&self, pin: Pin, level: bool) -> Result<(), &'static str> {
-        self.0
+        self.requests
             .try_send(Request::Signal(pin, level))
             .map_err(|_| "串口忙，请稍后重试")
     }
 
     pub fn poll_pins(&self) {
-        let _ = self.0.try_send(Request::ReadPins);
+        let _ = self.requests.try_send(Request::ReadPins);
     }
 
     pub fn close(&self) {
-        self.0.close();
+        self.requests.close();
+        #[cfg(target_family = "wasm")]
+        if let Some(stop) = &self.stop {
+            stop.abort();
+        }
     }
 }
 
@@ -136,7 +144,11 @@ fn channels() -> (Connection, Receiver<Request>, Sender<Event>) {
     let (events, receiver) = async_channel::bounded(128);
     (
         Connection {
-            writer: Writer(writes),
+            writer: Writer {
+                requests: writes,
+                #[cfg(target_family = "wasm")]
+                stop: None,
+            },
             events: receiver,
         },
         commands,
@@ -149,7 +161,11 @@ pub fn connect(port: Port, config: Settings) -> Connection {
     #[cfg(not(target_family = "wasm"))]
     native::start(port.name, config, commands, events);
     #[cfg(target_family = "wasm")]
-    browser::start(port, config, commands, events);
+    let link = {
+        let mut link = link;
+        link.writer.stop = Some(browser::start(port, config, commands, events));
+        link
+    };
     link
 }
 
