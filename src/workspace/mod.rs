@@ -24,6 +24,8 @@ mod desktop;
 mod header;
 #[cfg(not(target_family = "wasm"))]
 mod status;
+#[cfg(not(target_family = "wasm"))]
+mod updates;
 
 pub struct Workspace {
     #[cfg(not(target_family = "wasm"))]

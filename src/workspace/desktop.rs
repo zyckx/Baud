@@ -80,14 +80,15 @@ impl Desktop {
             cx.notify();
         })
         .detach();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(1))
                     .await;
                 if this
-                    .update(cx, |w, cx| {
+                    .update_in(cx, |w, window, cx| {
                         w.desktop.meter.tick();
+                        super::updates::check_if_due(window, cx);
                         cx.notify()
                     })
                     .is_err()

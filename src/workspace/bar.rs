@@ -407,7 +407,7 @@ impl Workspace {
                     .child(spacer())
             };
             let mut body = v_flex();
-            let flags: [Toggle; 5] = [
+            let flags: [Toggle; 6] = [
                 ("深色主题", prefs.dark, |p, v| p.dark = v),
                 ("界面动效", prefs.motion, |p, v| p.motion = v),
                 ("显示时间戳", prefs.show_time, |p, v| p.show_time = v),
@@ -416,6 +416,9 @@ impl Workspace {
                 }),
                 ("周期上报模拟数据", prefs.auto_report, |p, v| {
                     p.auto_report = v
+                }),
+                ("自动检查更新", prefs.auto_updates, |p, v| {
+                    p.auto_updates = v
                 }),
             ];
             for (i, (label, on, set)) in flags.into_iter().enumerate() {
