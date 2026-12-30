@@ -1,42 +1,59 @@
-# Serial GPUI 的代码结构
+[返回 Baud](../README.md) · [交互回归](interaction-review.md) · [贡献指南](../CONTRIBUTING.md)
+
+**模块边界**
 
 ```mermaid
 flowchart LR
-    App["serial-gpui"] --> Kit["GPUI Kit"]
-    App --> IO["serial-io"]
-    App --> Core["serial-core"]
-    IO --> Core
-    IO --> Port["serialport / Web Serial"]
+    Desktop["桌面工作区"] --> Kit["GPUI Kit"]
+    Web["网页工作区"] --> Kit
+    Desktop --> Session["Session"]
+    Web --> Session
+    Session --> IO["serial-io"]
+    IO --> Core["serial-core"]
+    IO --> Native["serialport"]
+    IO --> Browser["Web Serial"]
+    IO --> Local["模拟设备与本地回环"]
+    Session --> Monitor["MonitorView"]
+    Monitor --> Core
+    Desktop --> Flash["FlashView · 模拟烧录"]
 ```
 
-| 要改的行为 | 入口 | 验证 |
+`serial-core` 负责字节与记录处理，可以在无图形环境下单独测试。`serial-io` 负责设备读写和异步事件。两个底层包都不依赖 GPUI。应用入口在 [src/main.rs](../src/main.rs)，通过 `target_family = "wasm"` 区分网页和原生窗口。
+
+| 改动范围 | 实现入口 | 回归入口 |
 | --- | --- | --- |
-| 编码、校验、结束符、旧指令兼容 | [frame.rs](../crates/serial-core/src/frame.rs) | `cargo test -p serial-core --test frames` |
-| 定时与多条发送顺序 | [plan.rs](../crates/serial-core/src/plan.rs) | `cargo test -p serial-core plan` |
-| 接收分段、日志筛选、冻结画面与数值解析 | [serial-core](../crates/serial-core/src) | `cargo test -p serial-core` |
-| 设备枚举、打开、读写、控制线与回环 | [serial-io](../crates/serial-io/src) | `cargo test -p serial-io` 和 `node --test tests/serial.test.mjs` |
-| 会话生命周期与事件分发 | [session.rs](../src/session.rs) | [浏览器场景](../tests/web) 和 [Linux 伪终端](../tests/linux_window.py) |
-| 窗口、导航、快捷键与面板之间的操作 | [workspace](../src/workspace) | `node tests/browser.mjs` |
-| 连接表单、监视器、指令库、发送区 | [connection](../src/connection)、[monitor](../src/monitor)、[commands](../src/commands)、[composer](../src/composer) | 各目录内的视图和事件 |
-| 主题、图标、共用输入与帧预览 | [ui](../src/ui) | 浅色、深色、宽屏和窄屏 |
-| 用户存储、文件选择、导入导出、时钟 | [platform](../src/platform) 和 [网页平台适配](../web/platform.mjs) | `cargo test -p serial-gpui` 和浏览器文件传输场景 |
+| 编码、校验、结束符、旧指令兼容 | [帧编码](../crates/serial-core/src/frame.rs)、[发送计划](../crates/serial-core/src/plan.rs) | [帧测试](../crates/serial-core/tests/frames.rs) |
+| 分包、ANSI、筛选、冻结和选区 | [原始记录](../crates/serial-core/src/trace.rs)、[ANSI 状态](../crates/serial-core/src/ansi.rs)、[日志索引](../crates/serial-core/src/monitor.rs)、[选区](../crates/serial-core/src/monitor/selection.rs) | [ANSI 测试](../crates/serial-core/tests/ansi.rs)、`cargo test -p serial-core` |
+| 设备枚举、收发、控制线、回环 | [传输层](../crates/serial-io/src)、[会话](../src/session.rs)、[演示设备](../src/session/demo.rs) | [Web Serial 测试](../tests/serial.test.mjs)、[Linux 伪终端](../tests/linux_window.py) |
+| 窗口、标题栏、面板和快捷键 | [工作区](../src/workspace/mod.rs)、[桌面布局](../src/workspace/desktop.rs)、[桌面操作栏](../src/workspace/bar.rs)、[按键绑定](../src/ui/shortcuts.rs) | [焦点与设备选择](../tests/web/session.mjs)、[桌面操作](interaction-review.md) |
+| 快捷指令、搜索、历史、顺序发送 | [指令目录](../src/commands/catalog.rs)、[编辑器](../src/commands/editor.rs)、[写入任务](../src/composer/transfer.rs) | [指令场景](../tests/web/commands.mjs)、[发送场景](../tests/web/sender.mjs) |
+| 日志渲染、着色和鼠标拖选 | [监视器](../src/monitor/mod.rs)、[颜色映射](../src/monitor/ansi.rs)、[桌面拖选](../src/monitor/desktop/drag.rs)、[网页日志](../src/monitor/view.rs) | `cargo test -p baud monitor`、[浏览器日志场景](../tests/web/monitor.mjs) |
+| 数值、曲线和 CSV | [数值解析](../crates/serial-core/src/series.rs)、[桌面采样](../src/monitor/desktop/samples.rs)、[桌面绘图](../src/monitor/desktop/graph.rs)、[网页绘图](../src/monitor/plot.rs) | `cargo test -p baud monitor::desktop` |
+| 主题、动效、控件和帧预览 | [主题](../src/ui/theme.rs)、[动效](../src/ui/motion.rs)、[网页布局](../src/ui/layout.rs)、[选项](../src/ui/choice.rs)、[帧编辑器](../src/ui/frame_editor.rs) | `cargo test -p baud ui::`、[浏览器场景](../tests/browser.mjs) |
+| 偏好、文件选择和导出 | [配置存储](../src/preferences.rs)、[平台接口](../src/platform)、[网页适配](../web/platform.mjs) | `cargo test -p baud platform`、[文件传输](../tests/web/sender.mjs) |
+| 固件解析和烧录模拟 | [页面状态](../src/flash/mod.rs)、[固件与地址段](../src/flash/firmware.rs)、[进度与阶段](../src/flash/simulation.rs) | `cargo test -p baud flash` |
 
-**一次收发经过哪些模块**
+**一次串口收发**
 
-1. `ConnectionPanel` 从表单读取参数，交给 `Session` 打开设备。网页在点击事件中调用设备选择器，选中的设备由 Rust 端口对象持有。
-2. `Composer` 把草稿或选中的指令交给 `SendPlan`。整个序列通过编码校验后才开始写入。发送框、指令弹窗和发送任务使用同一个 `Command::bytes`。
-3. `serial-io` 用有界通道连接 UI 与串口工作线程或浏览器异步任务。定时、顺序与文件发送均等待当前写入完成才推进。写入完成代表系统或浏览器已接受数据，设备端的协议应答通过 RX 返回。
-4. `Session` 将收发数据合并为 `Feed::Data` 事件。只有 `MonitorView` 订阅数据流。信号变化通过 `PinsChanged` 通知连接面板。界面按批更新虚拟列表，避免逐字节重绘。
-5. 暂停时保留当前视图的快照。新字节继续进入有上限的实时日志。文本导出使用可见行，原始导出从当前快照中逐行取出 RX 字节。
+1. [连接面板](../src/connection) 读取用户选择的设备和串口参数。`Session` 持有连接。网页在用户操作中调用设备选择器，取消后回到空闲状态。控制线按请求顺序更新，失败时回到最近确认的电平。
+2. `CommandLibrary` 通过 `LibraryEvent` 通知窗口填入草稿、单发或建立序列。`Composer` 与指令编辑弹窗共用帧编辑器，预览和发送都调用 `Command::bytes`。发送计划在开始前检查整个序列的编码。
+3. `serial-io` 通过有界通道与桌面工作线程或浏览器异步任务通信。网页可在等待写入时继续接收。定时、顺序和文件任务等当前写入确认后再提交下一次。若用户中途停止，当前分块完成后才更新最终计数。TX 表示写入完成，设备回包单独计入 RX。
+4. `Session` 将收发内容合并成 `Feed::Data`，桌面状态栏统计流量，`MonitorView` 更新日志和波形。信号变化通过 `PinsChanged` 通知连接面板。桌面演示日志通过 `Feed::Examples` 初始化，与实际串口分开保留。
+5. 日志保存原始字节。文本视图解码后解析 ANSI SGR 的颜色和字形，搜索与复制使用可见文本。HEX 和原始字节导出读取原始数据。暂停会冻结当前快照，新数据仍写入有容量上限的实时日志。
 
-**状态归属**
+**界面状态**
 
-窗口保留四个面板的 `Entity` 和连接会话。指令库通过 `LibraryEvent` 请求填入、单发或建立序列。发送区通过 `ComposerEvent` 返回已写入的指令。窗口只负责把事件交给对应面板。帧编辑器同时服务主发送区与指令编辑弹窗。指令名称、排序、保存和移除由指令库处理。
+- [桌面标题栏](../src/workspace/bar.rs) 切换终端、波形和烧录。各页的按钮顺序与固定状态写入偏好设置。工作区、指令编辑器和指令筛选框有各自的按键上下文。窄窗口用 GPUI Kit 的 `Sheet` 展开波形与指令。
+- 指令列表的点击回调共享渲染时的只读快照。搜索结果保留原列表索引，批量发送按索引排序，筛选不改变已选项。编辑先在副本上进行，持久化成功后才替换内存数据。已写入的指令通过 `ComposerEvent` 回到指令库。
+- 日志按绝对行号保存选区和搜索前的滚动位置。虚拟列表只替换本批次淘汰或变化的行。鼠标拖选用可见行的实际字形布局命中字符，再以记录 ID 和 UTF-8 字节偏移保存选区端点。
+- 桌面右栏和波形页共用采样窗口。波形增量解析以 LF 结束的接收行，保留最近 60 秒内至多 10,000 条采样。波形和日志可以独立暂停。网页波形沿用日志的方向筛选。
+- 桌面烧录页分别保存 ESP32 和 STM32 的固件、地址、参数与日志。选择模拟板会同步演示端口。实际文件用于解析和校验，擦除、写入、校验与复位阶段由计时器驱动，不向串口写入固件。
 
-`serial-core` 不依赖窗口或设备驱动。可以单独在无桌面环境的机器上运行。两个底层包都不引入 GPUI。只有应用层初始化 GPUI Kit、主题和平台资源。
+**开源参考**
 
-**架构参考**
-
+- [Tig 的动作绑定](https://github.com/longbridge/gpui-kit/blob/66a90c06cde7e21e109f92ed2ffacf0f82731592/examples/tig/src/app.rs) 和 [Sheet 的焦点管理](https://github.com/longbridge/gpui-kit/blob/66a90c06cde7e21e109f92ed2ffacf0f82731592/crates/base/src/sheet.rs) 用于检查模态区与输入框的键盘行为。
+- [Zedis 表格投影](https://github.com/vicanso/zedis/blob/a7ad69d464cc67769de1d50fd1ec88107ebc94ea/src/components/kv_projection.rs) 与 [字节编辑器工具栏](https://github.com/vicanso/zedis/blob/a7ad69d464cc67769de1d50fd1ec88107ebc94ea/src/views/bytes_editor/bars.rs) 分离可测试的数据处理和控件装配。
+- [Argus 的选区模型](https://github.com/Ray-lea/Argus/blob/2c792ae3513fa513900fd7c48dc7357c405f6bff/crates/argus-view-logic/src/selection.rs) 使用稳定标识和范围起点。[Netcatty 的终端工具栏](https://github.com/binaricat/Netcatty/blob/d6f96fb77b0dd8698c008c9ca4fe9c581ae2d2fd/crates/netcatty-terminal/src/chrome/toolbar_layout.rs) 独立组织工具栏的布局规则。
 - [GPUI Kit 编码指南](https://github.com/longbridge/gpui-kit/blob/66a90c06cde7e21e109f92ed2ffacf0f82731592/skills/gpui-kit/references/coding-guides.md) 和 [Tig 示例](https://github.com/longbridge/gpui-kit/tree/66a90c06cde7e21e109f92ed2ffacf0f82731592/examples/tig/src) 提供了按功能组织、窗口装配和实体生命周期的参考。
 - [Argus 前端架构](https://github.com/Ray-lea/Argus/blob/22f712df943863f713d7d3f1b785fb0bb9b3ea96/docs/architecture/frontend.md) 将筛选、历史和数据显示逻辑单独测试。本项目采用同样的边界，把可见行索引和曲线解析放入纯 Rust 包。
 - [Netcatty 终端](https://github.com/binaricat/Netcatty/blob/d90f8407b86c38e1e93f4451573c9e44d74314be/crates/netcatty-terminal/src/lib.rs) 和 [共享 UI](https://github.com/binaricat/Netcatty/blob/d90f8407b86c38e1e93f4451573c9e44d74314be/crates/netcatty-ui/src/lib.rs) 展示了终端传输、工作区和复用控件的职责划分。
