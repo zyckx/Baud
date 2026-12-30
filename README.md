@@ -58,11 +58,14 @@ UTF-8 和 GBK 日志识别 ANSI SGR 的 16 色、256 色、真彩色、背景、
 
 右键点击桌面标题栏或点击右上角的下拉箭头，可固定常用操作并拖动手柄排序。终端、波形和烧录分别保存布局。齿轮菜单可调整主题、动效、字号、时间戳和字节数。网页端可在[监视器](assets/preview.png)与[波形](assets/plot.png)之间切换，也可查看[搜索选区](assets/search.png)、[窄屏布局](assets/compact.png)和[折叠发送区的波形](assets/compact-plot.png)。
 
-**固件检查与本地预演**
+**桌面端固件烧录**
 
-桌面端「烧录」页支持 ESP32、STM32 两个系列。选择芯片后添加 BIN 并填写地址，或导入 STM32 的 Intel HEX 自动读取地址与分段。程序检查 HEX 记录校验和、地址范围及固件重叠。STM32 可切换串口 ISP 与 ST-LINK / SWD。**擦除、写入、校验和复位均为模拟操作，不会改写开发板。**
+在终端断开目标串口，打开「烧录」，选择设备并添加固件。BIN 的写入地址以固件构建产物为准，多个文件分别填写地址。导入后修改了源文件，需要重新添加。点击「开始烧录」核对设备、地址和文件，点击「确认烧录」才会写入。默认按需擦除并校验，整片擦除会清空 Flash。
 
-![STM32 固件导入与预演参数](assets/desktop-stm32.png)
+- **ESP32-S3、C6、P4** 内置 [espflash](https://github.com/esp-rs/espflash)。点击「识别」读取芯片型号和 Flash 容量，期间开发板会复位。可以写入合并 BIN，也可以按构建时的偏移分别添加引导程序、分区表和应用。
+- **STM32F103C8T6、F411CEU6、F407VGT6** 需要安装 [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html)。可将 `STM32_Programmer_CLI` 加入 PATH，或将环境变量 `STM32_PROGRAMMER_CLI` 设为可执行文件路径。串口 ISP 需要先让芯片进入系统引导模式，SWD 需要连接并选择 ST-LINK。支持 BIN 和分段 Intel HEX，HEX 自动读取地址。按需擦除以页或扇区为单位。
+
+![STM32 分段固件导入与烧录参数](assets/desktop-stm32.png)
 
 **键盘操作**
 

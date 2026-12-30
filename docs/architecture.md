@@ -15,7 +15,7 @@ flowchart LR
     IO --> Local["本地回环"]
     Session --> Monitor["MonitorView"]
     Monitor --> Core
-    Desktop --> Flash["FlashView · 固件预演"]
+    Desktop --> Flash["FlashView · 固件烧录"]
 ```
 
 `serial-core` 负责字节与记录处理，可以在无图形环境下单独测试。`serial-io` 负责设备读写和异步事件。两个底层包都不依赖 GPUI。应用入口在 [src/main.rs](../src/main.rs)，通过 `target_family = "wasm"` 区分网页和原生窗口。
@@ -31,7 +31,7 @@ flowchart LR
 | 数值、曲线和 CSV | [数值解析](../crates/serial-core/src/series.rs)、[桌面采样](../src/monitor/desktop/samples.rs)、[桌面绘图](../src/monitor/desktop/graph.rs)、[网页绘图](../src/monitor/plot.rs) | `cargo test -p baud monitor::desktop` |
 | 主题、动效、控件和帧预览 | [主题](../src/ui/theme.rs)、[动效](../src/ui/motion.rs)、[网页布局](../src/ui/layout.rs)、[选项](../src/ui/choice.rs)、[帧编辑器](../src/ui/frame_editor.rs) | `cargo test -p baud ui::`、[浏览器场景](../tests/browser.mjs) |
 | 偏好、文件选择和导出 | [配置存储](../src/preferences.rs)、[平台接口](../src/platform)、[网页适配](../web/platform.mjs) | `cargo test -p baud platform`、[文件传输](../tests/web/sender.mjs) |
-| 固件解析和本地预演 | [页面状态](../src/flash/mod.rs)、[固件与地址段](../src/flash/firmware.rs)、[进度与阶段](../src/flash/simulation.rs) | `cargo test -p baud flash` |
+| 固件解析与烧录 | [固件与地址段](../src/flash/firmware.rs)、[任务与进度](../src/flash/program.rs)、[ESP32](../src/flash/esp.rs)、[STM32](../src/flash/stm.rs) | `cargo test -p baud flash` |
 
 **一次串口收发**
 
@@ -47,7 +47,7 @@ flowchart LR
 - 指令列表的点击回调共享渲染时的只读快照。搜索结果保留原列表索引，批量发送按索引排序，筛选不改变已选项。编辑先在副本上进行，持久化成功后才替换内存数据。已写入的指令通过 `ComposerEvent` 回到指令库。
 - 日志按绝对行号保存选区和搜索前的滚动位置。虚拟列表只替换本批次淘汰或变化的行。鼠标拖选用可见行的实际字形布局命中字符，再以记录 ID 和 UTF-8 字节偏移保存选区端点。
 - 桌面右栏和波形页共用采样窗口。波形增量解析以 LF 结束的接收行，保留最近 60 秒内至多 10,000 条采样。波形和日志可以独立暂停。网页波形沿用日志的方向筛选。
-- 桌面烧录页分别保存 ESP32 和 STM32 的固件、地址、参数与日志。实际文件用于解析和校验，擦除、写入、校验与复位阶段由计时器驱动，不向串口写入固件。
+- [桌面烧录页](../src/flash/mod.rs) 在导入时保存固件字节，按勾选项和地址生成写入计划。用户确认后，后台任务通过通道报告进度和结果。ESP32 使用 espflash 分块写入，按需擦除时保留首尾扇区内范围外的数据。STM32 将所有选中段合并成临时 HEX，交给 STM32CubeProgrammer 一次写入。
 
 **开源参考**
 
