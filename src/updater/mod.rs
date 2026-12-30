@@ -8,6 +8,7 @@ mod system;
 pub(crate) use download::{Progress, Ready, latest};
 pub(crate) use manifest::Offer;
 use manifest::{CURRENT, checked_plan, saved, stable};
+pub(crate) use notes::history;
 use std::{
     env,
     ffi::OsStr,

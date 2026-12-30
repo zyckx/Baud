@@ -624,6 +624,12 @@ impl Workspace {
                     h_flex()
                         .mt(px(12.))
                         .gap(px(8.))
+                        .child(
+                            Button::new("update-history")
+                                .ghost()
+                                .label("更新日志")
+                                .on_click(|_, w, cx| crate::updater::history(w, cx)),
+                        )
                         .when(
                             matches!(update, Status::Available(_) | Status::Ready(_)),
                             |row| {
