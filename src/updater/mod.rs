@@ -1,5 +1,6 @@
 mod download;
 mod manifest;
+mod notes;
 mod portable;
 #[cfg(unix)]
 mod system;
@@ -362,24 +363,26 @@ pub fn helper() -> Option<Result<(), String>> {
 
 pub fn started(window: &mut gpui::Window, cx: &mut gpui::App) {
     let mut args = env::args_os().skip(1);
-    let (Some(mode), Some(id)) = (args.next(), args.next()) else {
-        return;
-    };
-    if mode != STARTED && mode != RESTORED {
+    let mode = args.next();
+    let updated = mode.as_deref() == Some(OsStr::new(STARTED));
+    if !updated && mode.as_deref() != Some(OsStr::new(RESTORED)) {
+        notes::present(notes::Launch::Normal, window, cx);
         return;
     }
+    let Some(id) = args.next() else { return };
     let Ok(dir) = staging(&id) else { return };
-    if mode == STARTED {
+    if updated {
+        // The helper may delete the signed manifest as soon as it sees this receipt.
+        let text = notes::verified(&dir);
         let Ok(mut marker) = fs::File::create_new(dir.join("started")) else {
             return;
         };
         if marker.write_all(CURRENT.as_bytes()).is_err() {
             return;
         }
-        if fs::read_to_string(dir.join("commit")).as_deref().ok() == Some(CURRENT) {
-            crate::ui::show_notice(format!("已更新至 v{CURRENT}"), false, window, cx);
-        }
+        notes::present(notes::Launch::Updated(text), window, cx);
     } else {
+        notes::present(notes::Launch::Restored, window, cx);
         let error = args.next().unwrap_or_default();
         crate::ui::show_notice(
             format!("更新失败，已返回 v{CURRENT} · {}", error.to_string_lossy()),
