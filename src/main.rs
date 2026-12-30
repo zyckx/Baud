@@ -70,7 +70,7 @@ fn run(app: Application) {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(550.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Serial GPUI".into()),
+                    title: Some("Baud".into()),
                     ..Default::default()
                 }),
                 ..Default::default()

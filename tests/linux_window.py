@@ -23,7 +23,7 @@ def read_exact(fd, expected):
 
 
 def exercise(app, master, path):
-    window = xdo("search", "--sync", "--onlyvisible", "--pid", app.pid, "--name", "^Serial GPUI$").splitlines()[0]
+    window = xdo("search", "--sync", "--onlyvisible", "--pid", app.pid, "--name", "^Baud$").splitlines()[0]
     xdo("windowfocus", "--sync", window)
     time.sleep(1)
     geometry = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", window).splitlines())
@@ -55,7 +55,7 @@ def exercise(app, master, path):
 
 with tempfile.TemporaryDirectory() as home:
     master, slave = pty.openpty()
-    app = subprocess.Popen(["target/release/serial-gpui"], env={**os.environ, "HOME": home})
+    app = subprocess.Popen(["target/release/baud"], env={**os.environ, "HOME": home})
     try:
         exercise(app, master, os.ttyname(slave))
     except Exception:

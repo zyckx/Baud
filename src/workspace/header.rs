@@ -43,7 +43,7 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(if slim { 16. } else { 19. }))
                     .whitespace_nowrap()
-                    .child("Serial GPUI"),
+                    .child("Baud"),
             )
             .when(!slim, |s| {
                 s.child(div().mx(px(5.)).w(px(1.)).h(px(20.)).bg(rgb(p.line)))

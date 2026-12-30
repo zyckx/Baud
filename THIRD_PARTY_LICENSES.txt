@@ -1,4 +1,4 @@
-Serial GPUI
+Baud
 https://github.com/zyckx/serial-gpui
 
 This distribution includes software from the Rust crates listed below.
@@ -14576,7 +14576,7 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------
 MIT License (MIT)
-  serial-gpui 0.2.0
+  baud 0.2.0
 
 MIT License
 

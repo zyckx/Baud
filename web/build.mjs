@@ -11,7 +11,7 @@ const run = (command, args) => execFileSync(command, args, { stdio: "inherit" })
 
 run("cargo", ["build", "--locked", "--target", target, "--profile", profile]);
 const wasm = join(process.env.CARGO_TARGET_DIR || "target", target,
-  profile === "dev" ? "debug" : "web", "serial-gpui.wasm");
+  profile === "dev" ? "debug" : "web", "baud.wasm");
 mkdirSync(output, { recursive: true });
 run("wasm-bindgen", ["--target", "web", "--out-dir", output, "--out-name", "serial",
   "--no-typescript", "--remove-name-section", "--remove-producers-section", wasm]);

@@ -18,7 +18,7 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 
 [package]
-name = "serial-gpui"
+name = "baud"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -36,6 +36,9 @@ serde_json.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 jiff = "1"

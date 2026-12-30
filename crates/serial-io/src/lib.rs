@@ -157,7 +157,7 @@ pub fn loopback() -> (Connection, impl Future<Output = ()>) {
     let (link, commands, events) = channels();
     (link, async move {
         let _ = events.send(Event::Open).await;
-        let hello = b"Hello, Serial GPUI!\r\n";
+        let hello = b"Hello, Baud!\r\n";
         for dir in [Direction::Tx, Direction::Rx] {
             let _ = events.send(Event::Data(dir, hello.to_vec())).await;
         }

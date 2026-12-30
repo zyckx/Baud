@@ -55,19 +55,19 @@ jobs:
           mkdir -p package
           cp LICENSE THIRD_PARTY_LICENSES.txt assets/LICENSE-LUCIDE.txt assets/fonts/OFL*.txt package/
           case "$RUNNER_OS" in
-            Windows) cp target/release/serial-gpui.exe package/ ;;
-            Linux) cp target/release/serial-gpui package/ ;;
+            Windows) cp target/release/baud.exe package/ ;;
+            Linux) cp target/release/baud package/ ;;
             macOS)
-              app="package/Serial GPUI.app/Contents"
+              app="package/Baud.app/Contents"
               mkdir -p "$app/MacOS" "$app/Resources"
-              cp target/release/serial-gpui "$app/MacOS/"
+              cp target/release/baud "$app/MacOS/"
               cp assets/Info.plist "$app/"
               cp assets/serial.icns "$app/Resources/"
-              codesign -s - --force "package/Serial GPUI.app"
-              codesign --verify "package/Serial GPUI.app"
+              codesign -s - --force "package/Baud.app"
+              codesign --verify "package/Baud.app"
               ;;
           esac
-          name="serial-gpui-$RUNNER_OS-$RUNNER_ARCH"
+          name="Baud-$RUNNER_OS-$RUNNER_ARCH"
           if [[ "$RUNNER_OS" == Windows ]]; then
             7z a -tzip "$name.zip" ./package/*
           else
@@ -77,8 +77,8 @@ jobs:
         with:
           name: desktop-${{ runner.os }}-${{ runner.arch }}
           path: |
-            serial-gpui-*.tar.gz
-            serial-gpui-*.zip
+            Baud-*.tar.gz
+            Baud-*.zip
           if-no-files-found: error
 
   web:
