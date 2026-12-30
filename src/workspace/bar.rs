@@ -487,7 +487,8 @@ impl Workspace {
             let mb = |n: u64| n as f64 / 1048576.;
             let (label, status) = match update {
                 Status::Idle => ("检查更新", String::new()),
-                Status::Checking => ("检查中…", String::new()),
+                Status::Checking(message) => ("检查中…", message.clone()),
+                Status::Skipped(version) => ("检查更新", format!("已跳过 v{version}")),
                 Status::Current => ("检查更新", "已是最新版本".into()),
                 Status::Available(offer) => (
                     "立即更新",
@@ -497,10 +498,13 @@ impl Workspace {
                     received,
                     total,
                     verifying,
+                    retry,
                     ..
                 } => (
                     "取消",
-                    if *verifying {
+                    if let Some(message) = retry {
+                        message.clone()
+                    } else if *verifying {
                         "正在校验…".into()
                     } else if *total == 0 {
                         "准备下载…".into()
@@ -543,7 +547,7 @@ impl Workspace {
                             )
                             .h(px(29.))
                             .label(label)
-                            .disabled(matches!(update, Status::Checking | Status::Preparing))
+                            .disabled(matches!(update, Status::Checking(_) | Status::Preparing))
                             .on_click(move |_, w, cx| {
                                 target.update(cx, |v, cx| v.update_action(w, cx))
                             }),
@@ -620,6 +624,20 @@ impl Workspace {
                     h_flex()
                         .mt(px(12.))
                         .gap(px(8.))
+                        .when(
+                            matches!(update, Status::Available(_) | Status::Ready(_)),
+                            |row| {
+                                let target = owner.clone();
+                                row.child(
+                                    Button::new("skip-update")
+                                        .ghost()
+                                        .label("跳过此版")
+                                        .on_click(move |_, w, cx| {
+                                            target.update(cx, |v, cx| v.skip_update(w, cx))
+                                        }),
+                                )
+                            },
+                        )
                         .child(spacer())
                         .child(
                             Button::new("shortcut-help")

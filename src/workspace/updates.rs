@@ -16,7 +16,8 @@ use std::{
 
 pub(super) enum Status {
     Idle,
-    Checking,
+    Checking(String),
+    Skipped(String),
     Current,
     Available(Arc<Offer>),
     Downloading {
@@ -24,11 +25,27 @@ pub(super) enum Status {
         received: u64,
         total: u64,
         verifying: bool,
+        retry: Option<String>,
         cancel: Arc<AtomicBool>,
     },
     Ready(Ready),
     Preparing,
     Failed(String),
+}
+
+fn retry_label(attempt: u8, delay: Duration) -> String {
+    if delay.is_zero() {
+        format!("正在重试 · {attempt}/3")
+    } else {
+        format!(
+            "{} 秒后重试 · {attempt}/3",
+            delay.as_secs_f32().ceil() as u32
+        )
+    }
+}
+
+fn skipped(manual: bool, ignored: Option<&str>, version: &semver::Version) -> bool {
+    !manual && ignored.is_some_and(|s| s == version.to_string())
 }
 
 impl Workspace {
@@ -43,7 +60,7 @@ impl Workspace {
         let due = prefs.auto_updates && now.saturating_sub(prefs.last_update_check) >= 86_400;
         if !matches!(
             self.desktop.update,
-            Status::Idle | Status::Current | Status::Failed(_)
+            Status::Idle | Status::Skipped(_) | Status::Current | Status::Failed(_)
         ) || (!manual
             && (!due
                 || self
@@ -53,11 +70,31 @@ impl Workspace {
         {
             return;
         }
-        self.desktop.update = Status::Checking;
+        self.desktop.update = Status::Checking(String::new());
         cx.notify();
         window.refresh();
-        let task = cx.background_spawn(async { updater::latest() });
+        let (tx, rx) = async_channel::unbounded();
+        let task = cx.background_spawn(async move {
+            updater::latest(|event| tx.try_send(event).map_err(|_| "已取消检查".into()))
+        });
         cx.spawn_in(window, async move |this, cx| {
+            while let Ok(Progress::Retrying { attempt, delay }) = rx.recv().await {
+                let label = retry_label(attempt, delay);
+                if this
+                    .update_in(cx, |this, w, cx| {
+                        if let Status::Checking(current) = &mut this.desktop.update
+                            && *current != label
+                        {
+                            *current = label;
+                            w.refresh();
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
             let result = task.await;
             let _ = this.update_in(cx, |this, w, cx| {
                 if result.is_ok() {
@@ -69,6 +106,15 @@ impl Workspace {
                     this.desktop.retry_update = Some(Instant::now() + Duration::from_secs(900));
                 }
                 this.desktop.update = match result {
+                    Ok(Some(offer))
+                        if skipped(
+                            manual,
+                            cx.global::<Preferences>().skipped_update.as_deref(),
+                            &offer.version,
+                        ) =>
+                    {
+                        Status::Skipped(offer.version.to_string())
+                    }
                     Ok(Some(offer)) => Status::Available(Arc::new(offer)),
                     Ok(None) => Status::Current,
                     Err(e) => Status::Failed(e),
@@ -98,12 +144,32 @@ impl Workspace {
         let owner = cx.weak_entity();
         w.push_notification(
             Notification::info(text)
+                .id::<Status>()
                 .autohide(false)
                 .on_click(move |_, w, cx| {
                     let _ = owner.update(cx, |v, cx| v.settings(w, cx));
                 }),
             cx,
         );
+    }
+
+    pub(super) fn skip_update(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let version = match &self.desktop.update {
+            Status::Available(offer) => offer.version.to_string(),
+            Status::Ready(ready) => ready.version.to_string(),
+            _ => return,
+        };
+        let previous = cx.global::<Preferences>().skipped_update.clone();
+        if let Err(e) =
+            Preferences::update(cx, |prefs| prefs.skipped_update = Some(version.clone()))
+        {
+            cx.global_mut::<Preferences>().skipped_update = previous;
+            return show_notice(e, true, w, cx);
+        }
+        self.desktop.update = Status::Skipped(version);
+        w.remove_notification::<Status>(cx);
+        w.refresh();
+        cx.notify();
     }
 
     pub(super) fn update_action(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -169,12 +235,14 @@ impl Workspace {
     }
 
     fn download(&mut self, offer: Arc<Offer>, window: &mut Window, cx: &mut Context<Self>) {
+        window.remove_notification::<Status>(cx);
         let cancel = Arc::new(AtomicBool::new(false));
         self.desktop.update = Status::Downloading {
             offer: offer.clone(),
             received: 0,
             total: 0,
             verifying: false,
+            retry: None,
             cancel: cancel.clone(),
         };
         let (tx, rx) = async_channel::unbounded();
@@ -205,16 +273,28 @@ impl Workspace {
                             received,
                             total,
                             verifying,
+                            retry,
                             ..
                         } = &mut v.desktop.update
                         {
                             match event {
                                 Progress::Bytes(done, bytes) => {
+                                    *retry = None;
                                     *received = done;
                                     *total = bytes;
                                     *verifying = false;
                                 }
-                                Progress::Verifying => *verifying = true,
+                                Progress::Verifying => {
+                                    *retry = None;
+                                    *verifying = true;
+                                }
+                                Progress::Retrying { attempt, delay } => {
+                                    let label = retry_label(attempt, delay);
+                                    if retry.as_ref() == Some(&label) {
+                                        return;
+                                    }
+                                    *retry = Some(label);
+                                }
                             }
                             w.refresh();
                             cx.notify();
@@ -251,5 +331,30 @@ impl Workspace {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn skip_only_suppresses_automatic_requests_for_that_release() {
+        let offer = semver::Version::new(0, 3, 3);
+        assert!(skipped(false, Some("0.3.3"), &offer));
+        assert!(!skipped(true, Some("0.3.3"), &offer));
+        assert!(!skipped(
+            false,
+            Some("0.3.3"),
+            &semver::Version::new(0, 3, 4)
+        ));
+        assert!(!skipped(false, None, &offer));
+    }
+    #[test]
+    fn retry_countdown_has_a_distinct_running_state() {
+        assert_eq!(
+            retry_label(1, Duration::from_millis(800)),
+            "1 秒后重试 · 1/3"
+        );
+        assert_eq!(retry_label(3, Duration::ZERO), "正在重试 · 3/3");
     }
 }
