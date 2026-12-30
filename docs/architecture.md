@@ -50,6 +50,13 @@ flowchart LR
 - [桌面烧录页](../src/flash/mod.rs) 在导入时保存固件字节，按勾选项和地址生成写入计划。用户确认后，后台任务通过通道报告进度和结果。ESP32 使用 espflash 分块写入，按需擦除时保留首尾扇区内范围外的数据。STM32 将所有选中段合并成临时 HEX，交给 STM32CubeProgrammer 一次写入。
 - 读取和备份按 256 KiB 分块，先写入目标目录的临时文件。ESP32 对比设备读取前后的 MD5 和文件 MD5，非对齐范围与 STM32 通过复读比对。校验成功后才保存文件并记录 SHA-256。独立校验直接比较勾选的地址段，跳过 HEX 中的空洞。
 
+**桌面更新**
+
+- [工作区](../src/workspace/updates.rs)负责检查周期、进度、取消和重启确认。下载期间串口仍可使用。交接前后都检查串口、发送和芯片任务，忙碌时保留下载结果。
+- [下载模块](../src/updater/download.rs)只从固定的 GitHub Release 路径获取文件。[清单验证](../src/updater/manifest.rs)使用编译时公钥验证原始清单，按版本、平台、架构和发行方式选择文件，下载后核对大小与 SHA-256。
+- [更新助手](../src/updater/mod.rs)以独立进程等待主程序退出。Windows 安装版调用 Inno Setup，Linux 和 macOS 通过[系统助手](../src/updater/system.rs)复核两份安装包并请求系统安装。新版由普通用户启动，首帧回执中的版本与清单一致后才确认成功。安装或启动失败时恢复旧版。
+- [便携版](../src/updater/portable.rs)只解出清单允许的普通文件，在同一文件系统保留旧程序并替换，失败时按逆序还原。macOS 以整个应用包为单位更新。
+
 **开源参考**
 
 - [Tig 的动作绑定](https://github.com/longbridge/gpui-kit/blob/66a90c06cde7e21e109f92ed2ffacf0f82731592/examples/tig/src/app.rs) 和 [Sheet 的焦点管理](https://github.com/longbridge/gpui-kit/blob/66a90c06cde7e21e109f92ed2ffacf0f82731592/crates/base/src/sheet.rs) 用于检查模态区与输入框的键盘行为。

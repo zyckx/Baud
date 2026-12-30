@@ -11,7 +11,7 @@
 
 ```sh
 node scripts/package.mjs version
-node --test tests/package.test.mjs tests/serial.test.mjs
+node --test tests/package.test.mjs tests/serial.test.mjs tests/update.test.mjs
 cargo fmt --all --check
 cargo test --workspace --locked --release
 ```
@@ -30,6 +30,19 @@ cargo test --workspace --locked --release
 
 产物写到 `dist/release/`。每个包携带程序、依赖、图标和字体的许可文件。macOS 在打包时运行 `codesign` 做本地签名和校验，不包含 Developer ID 或公证。Web 包只包含当前加载器和它引用的模块。
 
+**更新签名**
+
+桌面客户端在编译时嵌入 Ed25519 公钥。首次签名发布前，在 GitHub Actions 配置同一对密钥的两个值。
+
+| 名称 | 存放位置 | 格式 |
+| --- | --- | --- |
+| `BAUD_UPDATE_PUBLIC_KEY` | Repository variable | 原始 32 字节公钥的 64 位十六进制文本 |
+| `BAUD_UPDATE_PRIVATE_KEY` | Repository secret | PKCS#8 DER 私钥的单行 Base64 文本 |
+
+只有签名步骤使用私钥。构建工作流逐个平台检查便携包内的程序是否包含预期公钥。未设置公钥时可以编译和运行测试，但客户端无法接受更新，正式发布也会停止。变更公钥前需安排旧客户端的信任迁移。
+
+[签名脚本](../scripts/update.mjs)核对九份文件的校验和，将版本、更新说明及八个桌面包的文件名、长度和 SHA-256 写入 `update.json`，对原始文件字节签名并生成 64 字节的 `update.sig`。保留所有可升级版本的标签、安装包、清单和签名，安装版需要从当前版本获取回滚包。首次支持在线更新的版本需要用户手动安装一次。
+
 **发布到 GitHub**
 
 [Build](../.github/workflows/build.yml) 在推送到 `main`、提交 Pull Request 或手动触发时执行。桌面矩阵为四个目标各构建安装版与便携版，Linux 使用伪终端测试实际收发。Web 作业运行 Web Serial、原型和浏览器场景。校验作业汇总九个包，核对架构、目录、版本、许可证和 Web 模块，生成 `verified-release` 产物和 `SHA256SUMS.txt`。推送到 `main` 时，校验通过后由 GitHub Pages 部署网页。
@@ -43,7 +56,7 @@ git tag -a v0.3.1 -m "Baud v0.3.1"
 git push origin refs/tags/v0.3.1
 ```
 
-[Release](../.github/workflows/release.yml) 从标签所指提交的成功构建中下载 `verified-release`，重新计算九份摘要并与构建结果比较，再上传相同的包和校验文件。工作流通过仓库的 `GITHUB_TOKEN` 操作，只有发布作业拥有 `contents: write`。若先推了标签，待同一提交的主分支构建成功后重新运行 Release。已公开版本的代码修正使用新版本号和新标签。
+[Release](../.github/workflows/release.yml) 从标签所指提交的成功构建中下载 `verified-release`，重新核对九份摘要、内嵌公钥和签名密钥，发布九个包、`SHA256SUMS.txt`、`update.json` 和 `update.sig`。只有发布作业拥有 `contents: write`。若先推了标签，待同一提交的主分支构建成功后重新运行 Release。已公开版本的代码修正使用新版本号和新标签。
 
 **下载核验**
 
