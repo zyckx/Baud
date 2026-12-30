@@ -113,4 +113,4 @@ npx --yes http-server@14.1.1 dist/web -a 127.0.0.1 -p 8080 -c-1
 
 **许可**
 
-源码采用 [MIT 许可证](LICENSE)，版权归 zyckx。界面使用 [Lucide 图标](assets/LICENSE-LUCIDE.txt)。[IBM Plex 与 Serial UI 字体](assets/fonts/README.md)按各自的 SIL Open Font License 1.1 分发。[第三方依赖许可](THIRD_PARTY_LICENSES.txt)由 cargo-about 0.9.3 根据锁定版本生成。
+源码采用 [Apache License 2.0](LICENSE)，© 2026 zyckx。界面使用 [Lucide 图标](assets/LICENSE-LUCIDE.txt)。[IBM Plex 与 Serial UI 字体](assets/fonts/README.md)按各自的 SIL Open Font License 1.1 分发。[第三方依赖许可](THIRD_PARTY_LICENSES.txt)由 cargo-about 0.9.3 根据锁定版本生成。
