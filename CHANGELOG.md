@@ -1,3 +1,23 @@
+## 0.3.3
+
+Baud 桌面端新增应用内更新。**使用 v0.3.2 或更早版本的用户，请先手动安装 v0.3.3，或解压新版便携包。** 从这个版本起，后续升级可在「偏好设置」中完成。
+
+- **检查与下载** 支持手动检查、自动检查和后台下载。可查看进度、取消下载或跳过指定版本。临时网络故障最多自动重试 3 次。
+- **签名与校验** 使用内置公钥验证 Ed25519 更新清单签名，再核对安装包或便携包的大小与 SHA-256。校验失败时停止更新。
+- **重启与回滚** 下载完成后由你决定何时重启。串口连接、发送或固件操作期间会暂缓重启。安装或新版启动失败时，更新助手会尝试恢复旧版。
+- **更新日志** 升级成功后首次启动显示本次变化。在「偏好设置 → 更新日志」中可离线查阅所有随包版本记录。
+
+| 平台 | 安装版 | 便携版 |
+| --- | --- | --- |
+| Windows x64 | [EXE](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-windows-x64-setup.exe) | [ZIP](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-windows-x64-portable.zip) |
+| Linux x64 | [DEB](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-linux-x64-setup.deb) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-linux-x64-portable.tar.gz) |
+| macOS Apple Silicon | [PKG](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-macos-arm64-setup.pkg) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-macos-arm64-portable.tar.gz) |
+| macOS Intel | [PKG](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-macos-x64-setup.pkg) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-macos-x64-portable.tar.gz) |
+
+便携版升级请保留原目录中的 `Baud.portable` 和 `data/`。Linux 和 macOS 安装版升级时需要系统授权。macOS 应用使用本地签名，安装包未做 Apple 公证。
+
+[在线使用](https://zyckx.github.io/Baud/) · [Web 自托管包](https://github.com/zyckx/Baud/releases/download/v0.3.3/Baud-0.3.3-web.zip) · [SHA-256](https://github.com/zyckx/Baud/releases/download/v0.3.3/SHA256SUMS.txt) · [更新清单](https://github.com/zyckx/Baud/releases/download/v0.3.3/update.json) · [清单签名](https://github.com/zyckx/Baud/releases/download/v0.3.3/update.sig) · [完整变更](https://github.com/zyckx/Baud/compare/v0.3.2...v0.3.3)
+
 ## 0.3.2
 
 桌面端现在可以读取、备份、校验和烧录 ESP32 与 STM32 固件。**点击「确认烧录」会实际改写设备的 Flash。** 首次操作建议先做完整备份。
