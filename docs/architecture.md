@@ -24,7 +24,7 @@ flowchart LR
 | --- | --- | --- |
 | 编码、校验、结束符、旧指令兼容 | [帧编码](../crates/serial-core/src/frame.rs)、[发送计划](../crates/serial-core/src/plan.rs) | [帧测试](../crates/serial-core/tests/frames.rs) |
 | 分包、ANSI、筛选、冻结和选区 | [原始记录](../crates/serial-core/src/trace.rs)、[ANSI 状态](../crates/serial-core/src/ansi.rs)、[日志索引](../crates/serial-core/src/monitor.rs)、[选区](../crates/serial-core/src/monitor/selection.rs) | [ANSI 测试](../crates/serial-core/tests/ansi.rs)、`cargo test -p serial-core` |
-| 设备枚举、收发、控制线、回环 | [传输层](../crates/serial-io/src)、[会话](../src/session.rs) | [Web Serial 测试](../tests/serial.test.mjs)、[Linux 伪终端](../tests/linux_window.py) |
+| 设备枚举、收发、控制线、回环 | [传输层](../crates/serial-io/src)、[会话](../src/session.rs) | [Web Serial 测试](../tests/serial.test.mjs)、[Linux 伪终端](../tests/linux_window.mjs) |
 | 窗口、标题栏、面板和快捷键 | [工作区](../src/workspace/mod.rs)、[桌面布局](../src/workspace/desktop.rs)、[桌面操作栏](../src/workspace/bar.rs)、[按键绑定](../src/ui/shortcuts.rs) | [焦点与设备选择](../tests/web/session.mjs)、[桌面操作](interaction-review.md) |
 | 快捷指令、搜索、历史、顺序发送 | [指令目录](../src/commands/catalog.rs)、[编辑器](../src/commands/editor.rs)、[写入任务](../src/composer/transfer.rs) | [指令场景](../tests/web/commands.mjs)、[发送场景](../tests/web/sender.mjs) |
 | 日志渲染、着色和鼠标拖选 | [监视器](../src/monitor/mod.rs)、[颜色映射](../src/monitor/ansi.rs)、[桌面拖选](../src/monitor/desktop/drag.rs)、[网页日志](../src/monitor/view.rs) | `cargo test -p baud monitor`、[浏览器日志场景](../tests/web/monitor.mjs) |

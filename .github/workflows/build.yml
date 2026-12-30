@@ -68,7 +68,7 @@ jobs:
       - run: cargo build --workspace --locked --release
       - name: Exercise the native window against a pseudo-terminal
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/linux_window.py
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node tests/linux_window.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && runner.os == 'Linux'
         with:
@@ -117,9 +117,6 @@ jobs:
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
           node tests/flash-prototype.mjs
-          python3 -m http.server 8080 --directory dist/web --bind 127.0.0.1 &
-          trap 'kill "$!"' EXIT
-          curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           node tests/browser.mjs
       - uses: actions/upload-artifact@v7
         if: failure()

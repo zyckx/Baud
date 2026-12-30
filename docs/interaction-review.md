@@ -49,7 +49,7 @@ Rust 测试覆盖编码、校验、收发分段、ANSI、筛选、文本选区�
 
 **浏览器与原型**
 
-按 [README](../README.md) 的网页步骤构建并启动 `http://127.0.0.1:8080/`，保留服务进程。另开终端执行以下命令，需要已安装 Chrome。
+按 [README](../README.md) 的网页步骤构建 `dist/web`，在已安装 Chrome 的环境中执行以下命令。
 
 ```sh
 npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
@@ -57,7 +57,7 @@ node tests/browser.mjs
 node tests/flash-prototype.mjs
 ```
 
-[浏览器入口](../tests/browser.mjs) 默认连接本机服务，也可通过 `SERIAL_GPUI_URL` 指定测试地址。[测试环境](../tests/web/fixture.mjs) 在独立浏览器上下文中替换 Web Serial 和剪贴板，并等待 GPUI 画布绘制后操作。[烧录原型测试](../tests/flash-prototype.mjs) 直接加载 [HTML 文件](serial-workbench.html)，不依赖上述服务。
+[浏览器入口](../tests/browser.mjs) 默认启动临时本机服务，也可通过 `SERIAL_GPUI_URL` 指定测试地址。[测试环境](../tests/web/fixture.mjs) 在独立浏览器上下文中替换 Web Serial 和剪贴板，并等待 GPUI 画布绘制后操作。[烧录原型测试](../tests/flash-prototype.mjs) 直接加载 [HTML 文件](serial-workbench.html)，不依赖上述服务。
 
 | 测试入口 | 检查项 |
 | --- | --- |
@@ -68,11 +68,11 @@ node tests/flash-prototype.mjs
 
 **Linux 伪终端**
 
-安装[桌面构建工作流](../.github/workflows/build.yml)列出的依赖后执行以下命令。[窗口脚本](../tests/linux_window.py) 在 Xvfb 中启动原生程序，使用临时用户目录和伪终端核对实际字节、中文回包、方向与搜索筛选、ANSI 拖选复制、收折恢复和断开后的停止行为。
+安装[桌面构建工作流](../.github/workflows/build.yml)列出的依赖后执行以下命令。[窗口脚本](../tests/linux_window.mjs) 在 Xvfb 中启动原生程序，通过 util-linux 的 `script` 创建伪终端，核对实际字节、中文回包、方向与搜索筛选、ANSI 拖选复制、收折恢复和断开后的停止行为。
 
 ```sh
 cargo build --release --locked -p baud
-xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/linux_window.py
+xvfb-run -a -s "-screen 0 1280x900x24" node tests/linux_window.mjs
 ```
 
 **实体串口**

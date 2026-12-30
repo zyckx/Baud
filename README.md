@@ -103,10 +103,10 @@ cargo build --locked --release -p baud
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
 node web/build.mjs
-python3 -m http.server 8080 --directory dist/web --bind 127.0.0.1
+npx --yes http-server@14.1.1 dist/web -a 127.0.0.1 -p 8080 -c-1
 ```
 
-打开 [本机网页](http://127.0.0.1:8080/)。Windows 可将 `python3` 换成 `py`。开发时使用 `node web/build.mjs --debug`。测试命令见[交互回归](docs/interaction-review.md)，模块入口见[代码结构](docs/architecture.md)，提交流程见[贡献指南](CONTRIBUTING.md)，打包步骤见[发布指南](docs/releasing.md)。
+打开 [本机网页](http://127.0.0.1:8080/)。开发时使用 `node web/build.mjs --debug`。测试命令见[交互回归](docs/interaction-review.md)，模块入口见[代码结构](docs/architecture.md)，提交流程见[贡献指南](CONTRIBUTING.md)，打包步骤见[发布指南](docs/releasing.md)。
 
 **许可**
 
