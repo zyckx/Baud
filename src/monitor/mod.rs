@@ -16,7 +16,7 @@ mod ansi;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use desktop::{MonitorEvent, demo_values};
+pub(crate) use desktop::MonitorEvent;
 #[cfg(target_family = "wasm")]
 mod plot;
 mod selection;
@@ -37,10 +37,6 @@ pub struct MonitorView {
     sparkline: bool,
     state: State,
     monitor: Monitor,
-    #[cfg(not(target_family = "wasm"))]
-    other_stream: Monitor,
-    #[cfg(not(target_family = "wasm"))]
-    demo_stream: bool,
     list: ListState,
     show_time: bool,
     search: Entity<InputState>,
@@ -63,8 +59,6 @@ impl MonitorView {
         })
         .detach();
         cx.observe(session, |this, session, cx| {
-            #[cfg(not(target_family = "wasm"))]
-            this.sync_device(&session, cx);
             let state = session.read(cx).state;
             if this.state != state {
                 this.state = state;
@@ -77,21 +71,16 @@ impl MonitorView {
                 Feed::Started => {
                     #[cfg(not(target_family = "wasm"))]
                     {
-                        let demo = _source.read(cx).state == State::Demo;
-                        if demo != this.demo_stream {
-                            // Do not export simulated records together with device traffic.
-                            std::mem::swap(&mut this.monitor, &mut this.other_stream);
-                            this.demo_stream = demo;
-                            this.refilter(cx.global::<Preferences>().monitor, None, cx);
-                        }
-                        this.sync_device(&_source, cx);
+                        let live = this.monitor.live();
+                        this.desktop.start_session(
+                            &_source.read(cx).name,
+                            live.discarded + live.rows.len(),
+                        );
                     }
                     this.monitor.start_session();
                     #[cfg(target_family = "wasm")]
                     this.start_meter(cx);
                 }
-                #[cfg(not(target_family = "wasm"))]
-                Feed::Examples(chunks) => this.record_demo(chunks),
                 Feed::Data(chunks) => this.record(chunks),
                 Feed::Stopped => {
                     #[cfg(target_family = "wasm")]
@@ -111,10 +100,10 @@ impl MonitorView {
             let _ = handle.update(cx, |_, cx| cx.notify());
         });
         #[cfg(not(target_family = "wasm"))]
-        let desktop = desktop::Desktop::new(session.read(cx));
+        let desktop = desktop::Desktop::new();
         let prefs = cx.global::<Preferences>();
         let monitor = Monitor::new(prefs.monitor);
-        let view = Self {
+        Self {
             #[cfg(not(target_family = "wasm"))]
             desktop,
             plotting: false,
@@ -125,10 +114,6 @@ impl MonitorView {
             sparkline: false,
             state: session.read(cx).state,
             monitor,
-            #[cfg(not(target_family = "wasm"))]
-            other_stream: Monitor::new(prefs.monitor),
-            #[cfg(not(target_family = "wasm"))]
-            demo_stream: false,
             list,
             show_time: prefs.show_time,
             search,
@@ -138,14 +123,7 @@ impl MonitorView {
             search_origin: None,
             #[cfg(target_family = "wasm")]
             meter: None,
-        };
-        #[cfg(not(target_family = "wasm"))]
-        let view = {
-            let mut view = view;
-            view.sync_device(session, cx);
-            view
-        };
-        view
+        }
     }
 
     fn set_format(&mut self, format: Format, _: &mut Window, cx: &mut Context<Self>) {

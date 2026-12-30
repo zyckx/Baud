@@ -1,4 +1,7 @@
-use super::{MonitorView, samples::Chart};
+use super::{
+    MonitorView,
+    samples::{Chart, Curve},
+};
 use crate::{preferences::Preferences, ui::theme::*};
 use gpui::{
     App, Bounds, Context, CursorStyle, Div, PathBuilder, Pixels, TextAlign, TextRun, Window,
@@ -23,7 +26,7 @@ impl MonitorView {
                 .justify_center()
                 .text_color(rgb(p.sub))
                 .text_size(px(13.))
-                .child("等待数值行，例如 T:24.5, H:60");
+                .child("等待串口数值");
         }
         let hover = self.desktop.hover;
         strip.child(
@@ -131,11 +134,7 @@ impl Painter<'_> {
             if !mini {
                 for (axis, (index, c)) in active().take(2).enumerate() {
                     let v = c.high - (c.high - c.low) * ratio as f64;
-                    let label = if c.unit == "V" {
-                        format!("{v:.2}")
-                    } else {
-                        format!("{v:.1}").trim_end_matches(".0").to_string()
-                    };
+                    let label = format!("{v:.1}").trim_end_matches(".0").to_string();
                     self.text(
                         label,
                         if axis == 0 { left - 7. } else { right + 7. },
@@ -239,7 +238,7 @@ impl Painter<'_> {
                 let value = c.points[j].1;
                 self.dot(x(i), y(value), 4., self.p.surface, 255);
                 self.dot(x(i), y(value), 3., color, 255);
-                tip.push((color, format!("{} {} {}", c.name, c.value(value), c.unit)));
+                tip.push((color, format!("{} {}", c.name, Curve::value(value))));
             }
         }
         if let Some(i) = hover {

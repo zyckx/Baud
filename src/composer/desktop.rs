@@ -59,10 +59,6 @@ impl Composer {
         self.session.read(cx).state.connected()
     }
 
-    pub(crate) fn is_demo(&self, cx: &App) -> bool {
-        self.session.read(cx).demo.is_some()
-    }
-
     pub(crate) fn recall_bytes(
         &mut self,
         bytes: &[u8],

@@ -93,21 +93,19 @@ export async function filteredCommands({ page, connect, fill, click, key, until,
   assert.deepEqual(await page.evaluate(() => probe.sent), [gmr, gmr, [170, 85, 1, 0, 254]]);
 }
 
-export async function offlineLoopback({page, click, log, key, wait}) {
+export async function offlineLoopback({page, click, log, key, wait, fill}) {
   await page.evaluate(() => Object.defineProperty(navigator,"serial",{value:undefined}));
   await click("connect");
   await wait(350);
   await click("loop");
   await wait(380);
-  await click([104,656]);
+  await click("hex");
+  await fill("editor", "AA 55 01 00 FE");
   await key("Control+Enter");
   await click("logHex");
   const history = await log();
-  assert.equal(history.length,4);
-  const greeting = Buffer.from("Hello, Baud!\r\n").toString("hex").toUpperCase().match(/../g).join(" ");
-  assert.ok(history[0].endsWith("\tTX\t" + greeting));
-  assert.ok(history[1].endsWith("\tRX\t" + greeting));
-  assert.ok(history[2].endsWith("\tTX\tAA 55 01 00 FE"));
-  assert.ok(history[3].endsWith("\tRX\tAA 55 01 00 FE"));
+  assert.equal(history.length,2);
+  assert.ok(history[0].endsWith("\tTX\tAA 55 01 00 FE"));
+  assert.ok(history[1].endsWith("\tRX\tAA 55 01 00 FE"));
   assert.equal(await page.evaluate(() => probe.choices),0);
 }

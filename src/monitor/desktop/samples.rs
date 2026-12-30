@@ -15,7 +15,6 @@ pub(super) struct Scope {
     pub seconds: usize,
     pub step: bool,
     muted: BTreeSet<String>,
-    demo: bool,
 }
 
 impl Default for Scope {
@@ -27,14 +26,12 @@ impl Default for Scope {
             seconds: 30,
             step: false,
             muted: BTreeSet::new(),
-            demo: false,
         }
     }
 }
 
 pub(super) struct Curve {
     pub name: String,
-    pub unit: &'static str,
     pub active: bool,
     pub min: f64,
     pub max: f64,
@@ -44,18 +41,14 @@ pub(super) struct Curve {
     pub points: Vec<(usize, f64)>,
 }
 impl Curve {
-    pub fn value(&self, n: f64) -> String {
-        match self.unit {
-            "°C" | "%" => format!("{n:.1}"),
-            "V" => format!("{n:.3}"),
-            _ => format!("{n:.4}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string(),
-        }
+    pub fn value(n: f64) -> String {
+        format!("{n:.4}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
     }
     pub fn last(&self) -> String {
-        self.value(self.points.last().unwrap().1)
+        Self::value(self.points.last().unwrap().1)
     }
     pub fn color(&self, i: usize, dark: bool) -> u32 {
         let colors = if dark {
@@ -115,12 +108,7 @@ impl Chart {
         let channels = self.lines.iter().filter(|c| c.active).collect::<Vec<_>>();
         let mut out = String::from("\u{feff}时间");
         for c in &channels {
-            let name = if c.unit.is_empty() {
-                c.name.clone()
-            } else {
-                format!("{} ({})", c.name, c.unit)
-            };
-            out.push_str(&format!(",\"{}\"", name.replace('"', "\"\"")));
+            out.push_str(&format!(",\"{}\"", c.name.replace('"', "\"\"")));
         }
         let mut indices = vec![0; channels.len()];
         for (i, &t) in self.times.iter().enumerate() {
@@ -140,26 +128,6 @@ impl Chart {
     }
 }
 
-pub(crate) fn demo_values(millis: i64) -> [f64; 3] {
-    let x = (millis.div_euclid(200) as f64) * 0.123;
-    let a = (x * 0.85 + 0.6).sin()
-        + 0.35 * (x * 2. - 0.8).sin()
-        + 0.21 * (x * 3.35).cos()
-        + 0.09 * (x * 5.8).sin()
-        + 0.017 * (x * 13.3).cos();
-    let b = (x * 0.64 - 1.6).sin()
-        + 0.45 * (x * 1.6).sin()
-        + 0.17 * (x * 3.8).cos()
-        + 0.12 * (x * 5.75).sin()
-        + 0.019 * (x * 14.6).cos();
-    let volts = 3.30 + 0.016 * (x * 1.26).cos() + 0.012 * (x * 3.4).cos() + 0.006 * (10. * x).sin();
-    [
-        ((26.75 + 1.43 * a) * 100.).round() / 100.,
-        ((52.25 + 2.9 * b) * 100.).round() / 100.,
-        (volts * 1000.).round() / 1000.,
-    ]
-}
-
 impl Scope {
     pub fn held(&self) -> bool {
         self.frozen.is_some()
@@ -171,40 +139,11 @@ impl Scope {
             Some(self.live.clone())
         }
     }
-    pub fn reset(&mut self, cursor: usize, demo: bool) {
+    pub fn reset(&mut self, cursor: usize) {
         self.live.clear();
         self.cursor = cursor;
         self.frozen = None;
-        self.demo = demo;
         self.muted.clear();
-        if demo {
-            self.muted.insert("电压".into());
-            let end = Timestamp::now().as_millisecond();
-            for i in (0..=300).rev() {
-                self.push_demo(end - i * 200);
-            }
-        }
-    }
-    pub fn tick(&mut self) {
-        let last = self.live.back().unwrap().at;
-        let now = Timestamp::now().as_millisecond();
-        let end = last + ((now - last + 100) / 200).max(1) * 200;
-        let mut at = (last + 200).max(end - 60000);
-        while at <= end {
-            self.push_demo(at);
-            at += 200;
-        }
-    }
-    fn push_demo(&mut self, at: i64) {
-        let [temp, humidity, volts] = demo_values(at);
-        self.push(Frame {
-            at,
-            fields: vec![
-                ("温度".into(), temp),
-                ("湿度".into(), humidity),
-                ("电压".into(), volts),
-            ],
-        });
     }
     fn push(&mut self, frame: Frame) {
         let cutoff = frame.at - 60000;
@@ -252,19 +191,8 @@ impl Scope {
             times.push(frame.at);
             for (name, value) in &frame.fields {
                 let j = *index.entry(name.as_str()).or_insert_with(|| {
-                    let unit = if self.demo {
-                        match name.as_str() {
-                            "温度" => "°C",
-                            "湿度" => "%",
-                            "电压" => "V",
-                            _ => "",
-                        }
-                    } else {
-                        ""
-                    };
                     lines.push(Curve {
                         name: name.clone(),
-                        unit,
                         active: !self.muted.contains(name),
                         min: *value,
                         max: *value,
@@ -289,19 +217,12 @@ impl Scope {
         }
         for c in &mut lines {
             c.avg /= c.points.len() as f64;
-            (c.low, c.high) = match c.unit {
-                "°C" => (20., 30.),
-                "%" => (46., 66.),
-                "V" => (3.1, 3.5),
-                _ => {
-                    let pad = if c.min == c.max {
-                        c.min.abs().max(1.) * 0.1
-                    } else {
-                        (c.max - c.min) * 0.12
-                    };
-                    (c.min - pad, c.max + pad)
-                }
+            let pad = if c.min == c.max {
+                c.min.abs().max(1.) * 0.1
+            } else {
+                (c.max - c.min) * 0.12
             };
+            (c.low, c.high) = (c.min - pad, c.max + pad);
         }
         Chart {
             times,
@@ -318,21 +239,32 @@ mod tests {
     #[test]
     fn windows_pause_and_visibility() {
         let mut s = Scope::default();
-        s.reset(0, true);
+        assert!(s.chart().times.is_empty());
+        let add = |scope: &mut Scope, at| {
+            scope.push(Frame {
+                at,
+                fields: vec![("T".into(), 25.), ("H".into(), 50.)],
+            })
+        };
+        for i in 0..=300 {
+            add(&mut s, 200 * i);
+        }
         assert_eq!(s.chart().times.len(), 151);
         s.seconds = 15;
         assert_eq!(s.chart().times.len(), 76);
         s.seconds = 60;
         assert_eq!(s.chart().times.len(), 301);
-        s.toggle("温度");
-        s.toggle("湿度");
+        s.toggle("T");
+        s.toggle("H");
         s.hold();
         let data = s.chart();
-        assert!(data.csv().starts_with("\u{feff}时间,\"湿度 (%)\"\r\n"));
-        s.tick();
+        assert!(data.csv().starts_with("\u{feff}时间,\"H\"\r\n"));
+        add(&mut s, 60_200);
         assert_eq!(s.chart().times, data.times);
         s.hold();
         assert_ne!(s.chart().times, data.times);
+        s.reset(0);
+        assert!(s.chart().lines.is_empty());
     }
     #[test]
     fn real_samples_are_independent_of_log_filter_and_pause() {

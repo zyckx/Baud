@@ -9,14 +9,14 @@ impl FlashView {
             return ("已跳过", p.sub);
         }
         match self.phase {
-            Phase::Writing(row) if row == i => ("写入中", p.active),
-            Phase::Writing(row) if row > i => ("已完成", p.green),
-            Phase::Verifying => ("校验中", p.active),
-            Phase::Done => ("已完成", p.green),
-            Phase::Stopped(Some(row)) if row > i => ("已完成", p.green),
+            Phase::Writing(row) if row == i => ("预演中", p.active),
+            Phase::Writing(row) if row > i => ("已预演", p.green),
+            Phase::Verifying => ("预演中", p.active),
+            Phase::Done => ("已预演", p.green),
+            Phase::Stopped(Some(row)) if row > i => ("已预演", p.green),
             Phase::Stopped(Some(row)) if row == i => ("已停止", p.warning),
             Phase::Stopped(None) => ("已停止", p.warning),
-            _ => ("待写入", p.sub),
+            _ => ("待预演", p.sub),
         }
     }
     fn entry(
@@ -286,12 +286,12 @@ impl FlashView {
         let head = m
             .head()
             .h(px(if m.short { 42. } else { 50. }))
-            .child(title(IconName::Terminal, "烧录日志", p))
+            .child(title(IconName::Terminal, "预演日志", p))
             .child(spacer())
             .children(
                 [
-                    ("fvDownload", DOWNLOAD, "导出烧录日志"),
-                    ("fvClear", TRASH, "清空烧录日志"),
+                    ("fvDownload", DOWNLOAD, "导出预演日志"),
+                    ("fvClear", TRASH, "清空预演日志"),
                 ]
                 .into_iter()
                 .filter(|(id, _, _)| !prefs.pinned("flash", id))
@@ -312,7 +312,7 @@ impl FlashView {
             .pb(px(10.))
             .line_height(px(28.))
             .when(log.is_empty(), |s| {
-                s.child(div().text_color(rgb(p.sub)).child("暂无烧录记录"))
+                s.child(div().text_color(rgb(p.sub)).child("暂无预演记录"))
             })
             .children(log.iter().map(|line| {
                 let color = match line.level {
@@ -348,9 +348,7 @@ impl FlashView {
         let p = palette(cx);
         let running = self.runner.is_some();
         let disabled = self.importing
-            || (!running
-                && self.connected()
-                && (self.layout.error().is_some() || self.layout.picks.is_empty()));
+            || (!running && (self.layout.error().is_some() || self.layout.picks.is_empty()));
         let color = match self.phase {
             Phase::Done => p.green,
             Phase::Stopped(_) => p.warning,
@@ -364,11 +362,9 @@ impl FlashView {
             p.fg
         };
         let label = if running {
-            "停止烧录"
-        } else if self.connected() {
-            "模拟烧录"
+            "停止预演"
         } else {
-            "返回串口调试"
+            "本地预演"
         };
         let fg = if running { p.error } else { 0xffffff };
         h_flex()

@@ -28,8 +28,8 @@ fn tool_spec(id: &str) -> (&'static str, IconName) {
         "drawerToggle" => ("切换右栏", IconName::PanelRightClose),
         "holdWave" => ("暂停波形", PAUSE),
         "csv" => ("导出 CSV", DOWNLOAD),
-        "fvDownload" => ("导出烧录日志", DOWNLOAD),
-        "fvClear" => ("清空烧录日志", TRASH),
+        "fvDownload" => ("导出预演日志", DOWNLOAD),
+        "fvClear" => ("清空预演日志", TRASH),
         "helpKeys" => ("快捷键", IconName::Keyboard),
         _ => ("切换主题", MOON),
     }
@@ -170,27 +170,22 @@ impl Workspace {
                     .child(label)
                     .on_click(cx.listener(move |t, _, w, cx| t.navigate(id, w, cx)))
             }));
-        let flash = self.desktop.flash.read(cx);
-        let (stm, swd) = (
-            page == "flash" && flash.stm(),
-            page == "flash" && flash.swd(cx),
-        );
-        let link = self
-            .connection
-            .update(cx, |c, cx| c.strip(width, stm, swd, cx));
+        let link =
+            (page != "flash").then(|| self.connection.update(cx, |c, cx| c.strip(width, cx)));
         let actions = h_flex()
             .occlude()
             .flex_shrink_0()
             .gap(px(if small { 1. } else { 3. }))
             .pr(px(if small { 5. } else { 11. }))
-            .child(link)
-            .child(
-                div()
-                    .mx(px(if small { 3. } else { 9. }))
-                    .w(px(1.))
-                    .h(px(17.))
-                    .bg(rgb(p.line)),
-            )
+            .when_some(link, |s, link| {
+                s.child(link).child(
+                    div()
+                        .mx(px(if small { 3. } else { 9. }))
+                        .w(px(1.))
+                        .h(px(17.))
+                        .bg(rgb(p.line)),
+                )
+            })
             .child(self.visible_tools(cx))
             .child(
                 tool("preferences", IconName::Settings, "偏好设置", p.sub)
@@ -407,15 +402,12 @@ impl Workspace {
                     .child(spacer())
             };
             let mut body = v_flex();
-            let flags: [Toggle; 6] = [
+            let flags: [Toggle; 5] = [
                 ("深色主题", prefs.dark, |p, v| p.dark = v),
                 ("界面动效", prefs.motion, |p, v| p.motion = v),
                 ("显示时间戳", prefs.show_time, |p, v| p.show_time = v),
                 ("显示每条数据的字节数", prefs.sizes, |p, v| {
                     p.sizes = v
-                }),
-                ("周期上报模拟数据", prefs.auto_report, |p, v| {
-                    p.auto_report = v
                 }),
                 ("自动检查更新", prefs.auto_updates, |p, v| {
                     p.auto_updates = v

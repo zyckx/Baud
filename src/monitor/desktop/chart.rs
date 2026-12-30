@@ -1,4 +1,7 @@
-use super::{MonitorEvent, MonitorView, samples::Chart};
+use super::{
+    MonitorEvent, MonitorView,
+    samples::{Chart, Curve},
+};
 use crate::{
     platform,
     preferences::Preferences,
@@ -65,7 +68,6 @@ impl MonitorView {
                                         .text_color(rgb(p.fg))
                                         .child(c.last()),
                                 )
-                                .child(div().text_size(px(12.)).child(c.unit))
                             })
                             .on_click(cx.listener(move |m, _, _, cx| {
                                 m.desktop.scope.toggle(&key);
@@ -174,23 +176,12 @@ impl MonitorView {
                             ),
                     )
                     .child(
-                        h_flex()
-                            .gap(px(6.))
+                        div()
                             .font_family(MONO)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(26.))
-                                    .text_color(rgb(ink))
-                                    .child(c.last()),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(7.))
-                                    .text_size(px(14.))
-                                    .text_color(rgb(p.sub))
-                                    .child(c.unit),
-                            ),
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(26.))
+                            .text_color(rgb(ink))
+                            .child(c.last()),
                     )
                     .child(
                         h_flex()
@@ -206,7 +197,7 @@ impl MonitorView {
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .child(format!("{label} {}", c.value(n)))
+                                            .child(format!("{label} {}", Curve::value(n)))
                                     }),
                             ),
                     )
@@ -224,9 +215,7 @@ impl MonitorView {
         let wide = self.desktop.wide;
         let step = chart.step;
         let total = chart.times.len();
-        let hz = if self.desktop.demo.is_some() {
-            Some(5.)
-        } else if chart.elapsed() > 0 {
+        let hz = if chart.elapsed() > 0 {
             Some((total - 1) as f64 * 1000. / chart.elapsed() as f64)
         } else {
             None

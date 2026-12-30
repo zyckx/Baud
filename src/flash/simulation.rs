@@ -79,7 +79,7 @@ impl FlashView {
                 Phase::Writing(i) => Some(i),
                 _ => None,
             });
-            self.write("WARN", "模拟烧录已停止");
+            self.write("WARN", "预演已停止");
         }
     }
 
@@ -87,10 +87,6 @@ impl FlashView {
         if self.runner.is_some() {
             self.stop();
             cx.notify();
-            return;
-        }
-        if !self.connected() {
-            cx.emit(ReturnToTerminal);
             return;
         }
         if self.layout.error().is_some() || self.layout.picks.is_empty() || self.importing {
@@ -112,16 +108,16 @@ impl FlashView {
             erase,
             self.stm() && self.current().verify,
         );
-        self.write("INFO", format!("模拟烧录 · {}", self.link(cx)));
+        self.write(
+            "INFO",
+            format!(
+                "本地预演 · {} · {}",
+                MODELS[self.current().model],
+                self.link(cx)
+            ),
+        );
         if self.stm() {
-            self.write(
-                "INFO",
-                format!(
-                    "{} · {}",
-                    self.erase_label(cx),
-                    DEMOS[self.current().model].1
-                ),
-            );
+            self.write("INFO", format!("预演 · {}", self.erase_label(cx)));
         }
         self.phase = Phase::Ready;
         self.step(plan.sample(0.));
@@ -153,7 +149,7 @@ impl FlashView {
         if let Phase::Writing(i) = self.phase {
             self.write(
                 "OK",
-                format!("{} 写入完成", self.current().files[i].file.name),
+                format!("{} 写入预演完成", self.current().files[i].file.name),
             );
         }
         self.phase = next;
@@ -168,7 +164,7 @@ impl FlashView {
                 self.write(
                     "INFO",
                     format!(
-                        "写入 {}  →  {}  ·  {}{detail}",
+                        "预演写入 {}  →  {}  ·  {}{detail}",
                         f.name,
                         f.address,
                         size(f.bytes)
@@ -179,12 +175,12 @@ impl FlashView {
             Phase::Done => {
                 self.runner = None;
                 if self.current().verify {
-                    self.write("OK", "全部固件校验通过")
+                    self.write("INFO", "预演校验步骤")
                 }
                 if self.current().reset {
-                    self.write("INFO", "已模拟复位")
+                    self.write("INFO", "预演复位步骤")
                 }
-                self.write("OK", format!("模拟烧录完成 · {}", size(self.layout.bytes)));
+                self.write("OK", format!("本地预演完成 · {}", size(self.layout.bytes)));
             }
             _ => {}
         }
@@ -211,15 +207,15 @@ impl FlashView {
                     format!("已选 {} 个固件 · {total}", selected.len())
                 }
             }
-            Phase::Erasing => format!("正在模拟{}", self.erase_label(cx)),
+            Phase::Erasing => format!("预演 · {}", self.erase_label(cx)),
             Phase::Writing(i) => format!(
-                "正在模拟写入 {}  ({}/{})",
+                "预演写入 {}  ({}/{})",
                 self.current().files[i].file.name,
                 selected.partition_point(|&idx| idx <= i),
                 selected.len()
             ),
-            Phase::Verifying => "正在模拟校验".into(),
-            Phase::Done => format!("模拟烧录完成 · {total}"),
+            Phase::Verifying => "预演校验步骤".into(),
+            Phase::Done => format!("本地预演完成 · {total}"),
             Phase::Stopped(_) => format!("已停止 · {:.0}%", self.progress * 100.),
         }
     }

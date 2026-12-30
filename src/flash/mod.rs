@@ -4,7 +4,6 @@ mod view;
 
 use crate::{
     platform,
-    session::{DEMOS, Session},
     ui::{Notice, choice::Choice, controls::field_input, feedback},
 };
 use firmware::{Firmware, Layout, hex, memory, size};
@@ -16,7 +15,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use simulation::Phase;
 use std::{path::PathBuf, sync::Arc};
 
-pub struct ReturnToTerminal;
+const MODELS: [&str; 6] = [
+    "ESP32-S3",
+    "ESP32-C6",
+    "ESP32-P4",
+    "STM32F103C8T6",
+    "STM32F411CEU6",
+    "STM32F407VGT6",
+];
 
 struct Entry {
     file: Firmware,
@@ -77,6 +83,7 @@ struct Log {
 
 struct Family {
     model: usize,
+    device: Choice<usize>,
     baud: Choice<&'static str>,
     verify: bool,
     reset: bool,
@@ -86,6 +93,16 @@ struct Family {
 
 impl Family {
     fn new(model: usize, window: &mut Window, cx: &mut Context<FlashView>) -> Self {
+        let device = Choice::new(
+            "芯片型号",
+            [model, model + 1, model + 2].map(|i| (i, MODELS[i])),
+            model,
+            window,
+            cx,
+        );
+        device.on_change(cx, |this, cx| {
+            this.choose(this.current().device.value(cx), cx)
+        });
         let speeds = ["115200", "230400", "460800", "921600"];
         let baud = Choice::new(
             "烧录波特率",
@@ -97,28 +114,23 @@ impl Family {
         baud.on_change(cx, |_, cx| cx.notify());
         Self {
             model,
+            device,
             baud,
             verify: true,
             reset: true,
-            files: Firmware::examples(model >= 3)
-                .into_iter()
-                .map(|f| Entry::new(f, window, cx))
-                .collect(),
+            files: Vec::new(),
             log: Vec::new(),
         }
     }
 }
 
 pub struct FlashView {
-    session: Entity<Session>,
     families: [Family; 2],
     family: usize,
-    device: Choice<usize>,
     interface: Choice<bool>,
     speed: Choice<&'static str>,
     erase: Choice<bool>,
     boards: [Arc<Image>; 4],
-    connection: Option<(usize, bool, bool)>,
     layout: Layout,
     log_scroll: ScrollHandle,
     file_scroll: ScrollHandle,
@@ -128,17 +140,9 @@ pub struct FlashView {
     progress: f32,
 }
 impl EventEmitter<Notice> for FlashView {}
-impl EventEmitter<ReturnToTerminal> for FlashView {}
 
 impl FlashView {
-    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let device = Choice::new(
-            "芯片型号",
-            [3, 4, 5].map(|i| (i, DEMOS[i].1)),
-            3,
-            window,
-            cx,
-        );
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let interface = Choice::new(
             "烧录方式",
             [(false, "串口 ISP"), (true, "ST-LINK / SWD")],
@@ -160,25 +164,11 @@ impl FlashView {
             window,
             cx,
         );
-        interface.on_change(cx, |this, cx| this.sync_link(cx));
+        interface.on_change(cx, |this, cx| this.refresh(cx));
         speed.on_change(cx, |_, cx| cx.notify());
-        device.on_change(cx, |this, cx| this.choose(this.device.value(cx), cx));
-        cx.observe_in(&session, window, |this, session, window, cx| {
-            if let Some(model) = session.read(cx).demo {
-                this.set_model(model);
-                if model >= 3 && this.device.value(cx) != model {
-                    this.device.set(model, window, cx);
-                }
-            }
-            this.sync_link(cx);
-        })
-        .detach();
-        let model = session.read(cx).demo.unwrap_or(0);
-        let mut view = Self {
-            session,
+        Self {
             families: [Family::new(0, window, cx), Family::new(3, window, cx)],
             family: 0,
-            device,
             interface,
             speed,
             erase,
@@ -189,7 +179,6 @@ impl FlashView {
                 include_bytes!("../../assets/flash/stm32.png").as_slice(),
             ]
             .map(|data| Arc::new(Image::from_bytes(ImageFormat::Png, data.to_vec()))),
-            connection: None,
             layout: Layout::default(),
             log_scroll: ScrollHandle::new(),
             file_scroll: ScrollHandle::new(),
@@ -197,13 +186,7 @@ impl FlashView {
             runner: None,
             phase: Phase::Ready,
             progress: 0.,
-        };
-        view.set_model(model);
-        if model >= 3 {
-            view.device.set(model, window, cx);
         }
-        view.sync_link(cx);
-        view
     }
     fn current(&self) -> &Family {
         &self.families[self.family]
@@ -214,31 +197,16 @@ impl FlashView {
     pub(crate) fn stm(&self) -> bool {
         self.family == 1
     }
-    fn connected(&self) -> bool {
-        self.connection.is_some_and(|(_, _, connected)| connected)
-    }
-    pub(crate) fn swd(&self, cx: &App) -> bool {
+    fn swd(&self, cx: &App) -> bool {
         self.stm() && self.interface.value(cx)
     }
     pub(crate) fn link(&self, cx: &App) -> String {
         if self.swd(cx) {
             format!("ST-LINK / SWD · {}", self.speed.value(cx))
         } else if self.stm() {
-            format!(
-                "串口 ISP · {} · {} · 8E1",
-                DEMOS[self.current().model].0,
-                self.current().baud.value(cx)
-            )
+            format!("串口 ISP · {} · 8E1", self.current().baud.value(cx))
         } else {
             format!("{} baud", self.current().baud.value(cx))
-        }
-    }
-
-    fn set_model(&mut self, model: usize) {
-        if self.current().model != model {
-            self.stop();
-            self.family = usize::from(model >= 3);
-            self.current_mut().model = model;
         }
     }
 
@@ -246,56 +214,9 @@ impl FlashView {
         if model == self.current().model {
             return;
         }
-        self.set_model(model);
-        // A real serial link remains untouched when choosing a simulated target.
-        if self.session.read(cx).demo.is_some() {
-            self.session.update(cx, |s, cx| s.select_demo(model, cx));
-        }
-        self.sync_link(cx);
-    }
-
-    fn sync_link(&mut self, cx: &mut Context<Self>) {
-        let model = self.current().model;
-        let probe = self.swd(cx);
-        let session = self.session.read(cx);
-        let online = probe || session.demo.is_none() || session.state.connected();
-        // At startup the simulated port opens after all workspace views are constructed.
-        if !online && self.connection.is_none() {
-            self.refresh(cx);
-            return;
-        }
-        let key = (model, probe, online);
-        if self.connection == Some(key) {
-            return;
-        }
         self.stop();
-        self.connection = Some(key);
-        let first = self.current().log.is_empty()
-            && !self.current().files.is_empty()
-            && self.current().files.iter().all(|f| f.file.example);
-        if online {
-            let (port, chip) = DEMOS[model];
-            let target = if probe { "ST-LINK/V2" } else { port };
-            self.write("OK", format!("已连接模拟设备  {target}  ·  {chip}"));
-            let mem = memory(model);
-            let detail = if self.stm() {
-                format!("{} – {}", hex(mem.start, true), hex(mem.end - 1, true))
-            } else {
-                "SPI  80 MHz".into()
-            };
-            self.write(
-                "INFO",
-                format!("Flash  {}  ·  {detail}", size(mem.end - mem.start)),
-            );
-        } else {
-            self.write("WARN", "设备未连接，请先在终端连接串口");
-        }
-        if first {
-            self.write(
-                "INFO",
-                format!("载入示例固件  ·  {} 个文件", self.current().files.len()),
-            );
-        }
+        self.family = usize::from(model >= 3);
+        self.current_mut().model = model;
         self.refresh(cx);
     }
 
@@ -324,15 +245,6 @@ impl FlashView {
         }
     }
 
-    fn reset_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.current_mut().files = Firmware::examples(self.stm())
-            .into_iter()
-            .map(|f| Entry::new(f, window, cx))
-            .collect();
-        self.write("INFO", "已恢复示例固件");
-        self.refresh(cx);
-    }
-
     fn import(&mut self, paths: Option<Vec<PathBuf>>, window: &mut Window, cx: &mut Context<Self>) {
         let family = self.family;
         let stm = self.stm();
@@ -340,7 +252,6 @@ impl FlashView {
             .current()
             .files
             .iter()
-            .filter(|f| !(stm && f.file.example))
             .filter_map(|f| f.file.end())
             .fold(memory(self.current().model).start, u64::max);
         let prompt = paths.is_none().then(|| {
@@ -375,9 +286,6 @@ impl FlashView {
                     Ok(files) if !files.is_empty() => {
                         let n = files.len();
                         let rows = &mut this.families[family].files;
-                        if stm {
-                            rows.retain(|f| !f.file.example)
-                        }
                         rows.extend(files.into_iter().map(|f| Entry::new(f, window, cx)));
                         this.write_in(family, "INFO", format!("添加 {n} 个固件"));
                         if family == this.family {
@@ -405,7 +313,7 @@ impl FlashView {
             }
             "fvDownload" => {
                 if self.current().log.is_empty() {
-                    return feedback("暂无烧录日志", false, cx);
+                    return feedback("暂无预演日志", false, cx);
                 }
                 let data = self
                     .current()
@@ -422,7 +330,7 @@ impl FlashView {
                 cx.spawn(async move |this, cx| {
                     let result = save.await;
                     let _ = this.update(cx, |_, cx| match result {
-                        Ok(true) => feedback("烧录日志已导出", false, cx),
+                        Ok(true) => feedback("预演日志已导出", false, cx),
                         Ok(false) => {}
                         Err(e) => feedback(format!("导出失败 · {e}"), true, cx),
                     });

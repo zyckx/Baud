@@ -6,10 +6,6 @@ use gpui::{Context, EventEmitter, Task};
 use serial_core::Direction;
 use serial_io::{Connection, Event, Pin, Port, Settings, Writer};
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-mod demo;
-#[cfg(not(target_family = "wasm"))]
-pub use demo::DEMOS;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -18,20 +14,13 @@ pub enum State {
     Choosing,
     Opening,
     Online,
-    #[cfg(not(target_family = "wasm"))]
-    Demo,
     Loopback,
     Closing,
 }
 
 impl State {
     pub fn connected(self) -> bool {
-        match self {
-            Self::Online | Self::Loopback => true,
-            #[cfg(not(target_family = "wasm"))]
-            Self::Demo => true,
-            _ => false,
-        }
+        matches!(self, Self::Online | Self::Loopback)
     }
 
     pub fn label(self) -> &'static str {
@@ -41,8 +30,6 @@ impl State {
             Self::Choosing => "选择设备",
             Self::Opening => "连接中",
             Self::Online => "已连接",
-            #[cfg(not(target_family = "wasm"))]
-            Self::Demo => "模拟设备",
             Self::Loopback => "本地回环",
             Self::Closing => "断开中",
         }
@@ -51,8 +38,6 @@ impl State {
 
 pub enum Feed {
     Started,
-    #[cfg(not(target_family = "wasm"))]
-    Examples(Vec<(Direction, Vec<u8>)>),
     Data(Vec<(Direction, Vec<u8>)>),
     Stopped,
 }
@@ -85,12 +70,6 @@ impl OutputLine {
 }
 
 pub struct Session {
-    #[cfg(not(target_family = "wasm"))]
-    pub demo: Option<usize>,
-    #[cfg(not(target_family = "wasm"))]
-    seeded: bool,
-    #[cfg(not(target_family = "wasm"))]
-    next_port: Option<Port>,
     pub state: State,
     pub name: String,
     pub settings: Settings,
@@ -109,12 +88,6 @@ impl EventEmitter<Notice> for Session {}
 impl Session {
     pub fn new(settings: Settings) -> Self {
         Self {
-            #[cfg(not(target_family = "wasm"))]
-            demo: Some(0),
-            #[cfg(not(target_family = "wasm"))]
-            seeded: false,
-            #[cfg(not(target_family = "wasm"))]
-            next_port: None,
             state: State::Idle,
             name: String::new(),
             settings,
@@ -157,21 +130,10 @@ impl Session {
     }
 
     pub fn open(&mut self, port: Port, settings: Settings, cx: &mut Context<Self>) {
-        #[cfg(not(target_family = "wasm"))]
-        if self.state == State::Demo {
-            self.next_port = Some(port);
-            self.settings = settings;
-            self.disconnect(cx);
-            return;
-        }
         if self.state != State::Idle {
             return;
         }
         self.name = port.name.clone();
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.demo = None;
-        }
         self.settings = settings;
         self.attach(serial_io::connect(port, settings), State::Online, cx);
     }
@@ -182,7 +144,6 @@ impl Session {
             State::Idle => {
                 #[cfg(not(target_family = "wasm"))]
                 {
-                    self.demo = None;
                     self.name = "本地回环".into();
                 }
                 let (connection, worker) = serial_io::loopback();
@@ -254,10 +215,6 @@ impl Session {
             }
         }
         if !data.is_empty() {
-            #[cfg(not(target_family = "wasm"))]
-            if self.state == State::Demo {
-                self.respond(&data, cx);
-            }
             cx.emit(Feed::Data(data));
         }
         if let Some(result) = closed {
@@ -283,10 +240,6 @@ impl Session {
             }));
         }
         cx.emit(Feed::Started);
-        #[cfg(not(target_family = "wasm"))]
-        if state == State::Demo {
-            self.seed(cx);
-        }
         cx.notify();
     }
 
@@ -300,18 +253,10 @@ impl Session {
             feedback(e, true, cx);
         }
         cx.emit(Feed::Stopped);
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(port) = self.next_port.take() {
-            self.open(port, self.settings, cx);
-        }
         cx.notify();
     }
 
     pub fn output_state(&self, pin: Pin) -> OutputState {
-        #[cfg(not(target_family = "wasm"))]
-        if self.state == State::Demo {
-            return OutputState::Manual(self.outputs[pin as usize].level());
-        }
         if self.state != State::Online {
             OutputState::Offline
         } else if pin == Pin::Rts && self.settings.hardware_flow {
@@ -326,13 +271,6 @@ impl Session {
             return;
         };
         let next = !level;
-        #[cfg(not(target_family = "wasm"))]
-        if self.state == State::Demo {
-            self.outputs[pin as usize].confirmed = next;
-            self.inputs = Some([true, self.outputs[1].level(), true, false]);
-            cx.emit(PinsChanged);
-            return;
-        }
         let line = &mut self.outputs[pin as usize];
         let writer = self.writer.as_ref().expect("online session");
         match writer.signal(pin, next) {

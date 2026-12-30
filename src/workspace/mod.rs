@@ -51,9 +51,7 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         let desktop = {
             library.update(cx, |lib, cx| lib.bind_composer(&composer, cx));
-            let desktop = desktop::Desktop::new(&session, &monitor, &connection, window, cx);
-            session.update(cx, |s, cx| s.connect_demo(cx));
-            desktop
+            desktop::Desktop::new(&session, &monitor, &connection, window, cx)
         };
 
         watch_notices(&session, window, cx);

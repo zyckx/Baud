@@ -56,18 +56,7 @@ impl EventEmitter<Notice> for Composer {}
 
 impl Composer {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let command = Command::default();
-        #[cfg(not(target_family = "wasm"))]
-        let command = if session.read(cx).demo.is_some() {
-            Command {
-                text: "AT+SENSOR?".into(),
-                ending: serial_core::Ending::CrLf,
-                ..command
-            }
-        } else {
-            command
-        };
-        let draft = cx.new(|cx| FrameEditor::new(command, false, window, cx));
+        let draft = cx.new(|cx| FrameEditor::new(Command::default(), false, window, cx));
         watch_notices(&draft, window, cx);
         let interval = field_input("发送间隔", "1000", window, cx);
         let count = field_input("发送次数", "0", window, cx);

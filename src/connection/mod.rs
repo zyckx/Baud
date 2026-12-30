@@ -101,18 +101,9 @@ impl ConnectionPanel {
         let scan = cx.background_spawn(async { serial_io::ports() });
         cx.spawn_in(window, async move |this, cx| {
             let ports = scan.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 match ports {
                     Ok(ports) => {
-                        let current = this.port_input.read(cx).value();
-                        if current.is_empty()
-                            && this.session.read(cx).demo.is_none()
-                            && let Some(first) = ports.first()
-                        {
-                            this.port_input.update(cx, |input, cx| {
-                                input.set_value(first.name.clone(), window, cx)
-                            });
-                        }
                         this.ports = ports;
                         if manual {
                             feedback(format!("发现 {} 个串口", this.ports.len()), false, cx);
@@ -137,13 +128,6 @@ impl ConnectionPanel {
             Ok(settings) => settings,
             Err(e) => return feedback(e, true, cx),
         };
-        #[cfg(not(target_family = "wasm"))]
-        if self.session.read(cx).demo.is_some() {
-            return self.session.update(cx, |s, cx| {
-                s.settings = config;
-                s.connect_demo(cx)
-            });
-        }
         #[cfg(not(target_family = "wasm"))]
         let port = {
             let path = self.port_input.read(cx).value().trim().to_string();

@@ -170,25 +170,9 @@ pub fn connect(port: Port, config: Settings) -> Connection {
 }
 
 pub fn loopback() -> (Connection, impl Future<Output = ()>) {
-    local_link(true)
-}
-
-/// A local writer for the desktop simulator. Its device model supplies the responses.
-#[cfg(not(target_family = "wasm"))]
-pub fn simulator() -> (Connection, impl Future<Output = ()>) {
-    local_link(false)
-}
-
-fn local_link(echo: bool) -> (Connection, impl Future<Output = ()>) {
     let (link, commands, events) = channels();
     (link, async move {
         let _ = events.send(Event::Open).await;
-        let hello = b"Hello, Baud!\r\n";
-        if echo {
-            for dir in [Direction::Tx, Direction::Rx] {
-                let _ = events.send(Event::Data(dir, hello.to_vec())).await;
-            }
-        }
         while let Ok(command) = commands.recv().await {
             if commands.is_closed() {
                 break;
@@ -200,7 +184,7 @@ fn local_link(echo: bool) -> (Connection, impl Future<Output = ()>) {
                     .send(Event::Data(Direction::Tx, data.clone()))
                     .await
                     .is_err()
-                    || (echo && events.send(Event::Data(Direction::Rx, data)).await.is_err())
+                    || events.send(Event::Data(Direction::Rx, data)).await.is_err()
                 {
                     return;
                 }
@@ -209,4 +193,26 @@ fn local_link(echo: bool) -> (Connection, impl Future<Output = ()>) {
         }
         let _ = events.send(Event::Closed(Ok(()))).await;
     })
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn loopback_only_echoes_user_data() {
+    use std::task::{Context, Waker};
+
+    let (link, worker) = loopback();
+    let mut worker = std::pin::pin!(worker);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(worker.as_mut().poll(&mut cx).is_pending());
+    assert!(matches!(link.events.try_recv(), Ok(Event::Open)));
+    assert!(link.events.is_empty());
+    let ack = link.writer.try_write(vec![0, 0xff]).unwrap();
+    assert!(worker.as_mut().poll(&mut cx).is_pending());
+    ack.try_recv().unwrap();
+    for expected in [Direction::Tx, Direction::Rx] {
+        assert!(
+            matches!(link.events.try_recv(), Ok(Event::Data(dir, data)) if dir == expected && data == [0, 0xff])
+        );
+    }
+    assert!(link.events.is_empty());
 }

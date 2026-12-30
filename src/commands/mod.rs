@@ -5,7 +5,7 @@ use crate::{
 use catalog::{Catalog, Tab};
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Window};
 use gpui_kit::component::input::{InputEvent, InputState};
-use serial_core::{Command, Ending, Format};
+use serial_core::Command;
 use std::rc::Rc;
 mod catalog;
 
@@ -36,67 +36,11 @@ pub struct CommandLibrary {
 impl EventEmitter<LibraryEvent> for CommandLibrary {}
 impl EventEmitter<Notice> for CommandLibrary {}
 
-#[cfg(target_family = "wasm")]
-fn default_commands() -> Vec<Command> {
-    vec![
-        Command {
-            text: "AT".into(),
-            ending: Ending::CrLf,
-            ..Command::default()
-        },
-        Command {
-            text: "AT+GMR".into(),
-            ending: Ending::CrLf,
-            ..Command::default()
-        },
-        Command {
-            text: "AA 55 01 00 FE".into(),
-            format: Format::Hex,
-            ..Command::default()
-        },
-    ]
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn default_commands() -> Vec<Command> {
-    let at = |name: &str, text: &str| Command {
-        name: name.into(),
-        text: text.into(),
-        ending: Ending::CrLf,
-        ..Command::default()
-    };
-    vec![
-        at("读取传感器", "AT+SENSOR?"),
-        at("固件版本", "AT+GMR"),
-        at("查询网络状态", "AT+CWJAP?"),
-        Command {
-            name: "读取寄存器".into(),
-            text: "01 03 00 00 00 0A".into(),
-            format: Format::Hex,
-            ending: Ending::None,
-            checksum: serial_core::Checksum::Modbus,
-        },
-        at("设备复位", "AT+RST"),
-        at("查询 MAC 地址", "AT+CIPSTAMAC?"),
-    ]
-}
-
-#[cfg(all(test, not(target_family = "wasm")))]
-#[test]
-fn desktop_examples_have_the_expected_wire_bytes() {
-    let examples = default_commands();
-    assert_eq!(examples.len(), 6);
-    assert_eq!(examples[0].bytes().unwrap(), b"AT+SENSOR?\r\n");
-    assert_eq!(
-        examples[3].bytes().unwrap(),
-        [1, 3, 0, 0, 0, 10, 0xC5, 0xCD]
-    );
-}
-
 impl CommandLibrary {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let saved = match preferences::load("commands") {
-            Ok(commands) => commands.unwrap_or_else(default_commands),
+            Ok(Some(commands)) => commands,
+            Ok(None) => Vec::new(),
             Err(e) => {
                 feedback(format!("无法读取指令库 · {e}"), true, cx);
                 Vec::new()

@@ -1,7 +1,7 @@
 use super::{Workspace, status::Meter};
 use crate::{
     connection::ConnectionPanel,
-    flash::{FlashView, ReturnToTerminal},
+    flash::FlashView,
     monitor::{MonitorEvent, MonitorView},
     preferences::Preferences,
     session::{Feed, PinsChanged, Session},
@@ -28,7 +28,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Self {
-        let flash = cx.new(|cx| FlashView::new(session.clone(), window, cx));
+        let flash = cx.new(|cx| FlashView::new(window, cx));
         watch_notices(&flash, window, cx);
         cx.observe(&flash, |this, _, cx| {
             if this.desktop.page == "flash" {
@@ -49,10 +49,6 @@ impl Desktop {
         cx.subscribe(session, |this, _, event: &Feed, cx| {
             this.desktop.meter.event(event);
             cx.notify()
-        })
-        .detach();
-        cx.subscribe_in(&flash, window, |this, _, _: &ReturnToTerminal, w, cx| {
-            this.navigate("terminal", w, cx)
         })
         .detach();
         cx.subscribe_in(
@@ -234,7 +230,6 @@ impl Render for Workspace {
         let p = palette(cx);
         let width = window.viewport_size().width.as_f32();
         let page = self.desktop.page;
-        let stm = page == "flash" && self.desktop.flash.read(cx).stm();
         let minimum = if width > 1150. {
             940.
         } else if width > 1030. {
@@ -244,9 +239,11 @@ impl Render for Workspace {
         } else {
             724.
         };
-        cx.global_mut::<Preferences>().pin_limit =
-            ((width - minimum + if stm && width > 1030. { 123. } else { 0. }) / 32.).max(0.)
-                as usize;
+        cx.global_mut::<Preferences>().pin_limit = if page == "flash" {
+            usize::MAX
+        } else {
+            ((width - minimum) / 32.).max(0.) as usize
+        };
         let header = self.title_bar(width, cx);
         let body = match page {
             "flash" => self.desktop.flash.clone().into_any_element(),

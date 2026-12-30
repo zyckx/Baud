@@ -1,4 +1,4 @@
-use super::{CommandLibrary, LibraryEvent, Tab, default_commands};
+use super::{CommandLibrary, LibraryEvent, Tab};
 use crate::{
     composer::Composer,
     ui::{
@@ -23,12 +23,6 @@ use serial_core::{Command, Ending, Format};
 
 impl CommandLibrary {
     pub(crate) fn bind_composer(&mut self, composer: &Entity<Composer>, cx: &mut Context<Self>) {
-        if composer.read(cx).is_demo(cx) {
-            let initial = default_commands();
-            for index in [1, 2, 0] {
-                self.catalog.remember(&initial[index]);
-            }
-        }
         cx.observe(composer, |_, _, cx| cx.notify()).detach();
         self.composer = Some(composer.clone());
     }

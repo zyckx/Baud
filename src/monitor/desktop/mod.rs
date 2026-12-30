@@ -1,20 +1,18 @@
 use super::MonitorView;
 use crate::{
     preferences::Preferences,
-    session::Session,
     ui::{controls::*, feedback, icons::*, theme::*},
 };
-use gpui::{Anchor, Context, Entity, EventEmitter, FollowMode, Task, Window, prelude::*, px, rgb};
+use gpui::{Anchor, Context, EventEmitter, FollowMode, Window, prelude::*, px, rgb};
 use gpui_kit::{base::Popover, component::v_flex};
 use serial_core::{Format, Monitor};
-use std::{collections::BTreeSet, time::Duration};
+use std::collections::BTreeSet;
 
 mod chart;
 mod drag;
 mod graph;
 mod log;
 mod samples;
-pub(crate) use samples::demo_values;
 
 pub(crate) enum MonitorEvent {
     ToggleSide,
@@ -27,9 +25,7 @@ impl EventEmitter<MonitorEvent> for MonitorView {}
 
 pub(super) struct Desktop {
     scope: samples::Scope,
-    timer: Option<Task<()>>,
     port: String,
-    demo: Option<usize>,
     side: bool,
     wide: bool,
     pub(super) extra: BTreeSet<usize>,
@@ -41,12 +37,10 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub(super) fn new(session: &Session) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             scope: samples::Scope::default(),
-            timer: None,
-            port: session.name.clone(),
-            demo: None,
+            port: String::new(),
             side: true,
             wide: false,
             extra: BTreeSet::new(),
@@ -57,10 +51,12 @@ impl Desktop {
             row_remainder: 0.,
         }
     }
+    pub(super) fn start_session(&mut self, port: &str, cursor: usize) {
+        port.clone_into(&mut self.port);
+        self.scope.reset(cursor);
+    }
     pub(super) fn ingest(&mut self, m: &Monitor) {
-        if self.demo.is_none() {
-            self.scope.ingest(m)
-        }
+        self.scope.ingest(m);
         self.extra.retain(|id| *id >= m.view().discarded);
     }
     pub(super) fn clear_selection(&mut self) {
@@ -70,23 +66,6 @@ impl Desktop {
 }
 
 impl MonitorView {
-    pub(super) fn record_demo(&mut self, chunks: &[(serial_core::Direction, Vec<u8>)]) {
-        // The demo exchanges are a snapshot of the preceding 19 seconds.
-        let now = jiff::Timestamp::now().as_millisecond();
-        let offsets = [
-            18580, 18563, 17890, 17880, 17878, 9500, 9487, 9481, 6358, 6319, 6313, 4054, 4042,
-            4040, 291, 271, 268, 252, 249,
-        ];
-        for ((dir, bytes), delay) in chunks.iter().zip(offsets) {
-            let stamp = jiff::Timestamp::from_millisecond(now - delay)
-                .unwrap()
-                .to_zoned_datetime(jiff::tz::TimeZone::system())
-                .strftime("%H:%M:%S%.3f")
-                .to_string();
-            self.monitor.push(*dir, bytes, &stamp);
-        }
-        self.reset_rows();
-    }
     pub(crate) fn set_layout(&mut self, wide: bool, side: bool, cx: &mut Context<Self>) {
         if (self.desktop.wide, self.desktop.side) != (wide, side) {
             self.desktop.side = side;
@@ -105,46 +84,6 @@ impl MonitorView {
     }
     pub(crate) fn wave_held(&self) -> bool {
         self.desktop.scope.held()
-    }
-    pub(super) fn sync_device(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
-        let session = session.read(cx);
-        if !session.state.connected() {
-            self.desktop.timer = None;
-            return;
-        }
-        let d = &mut self.desktop;
-        if d.port == session.name
-            && d.demo == session.demo
-            && self.state.connected()
-            && (session.demo.is_none() || d.timer.is_some())
-        {
-            return;
-        }
-        d.port = session.name.clone();
-        d.demo = session.demo;
-        let live = self.monitor.live();
-        d.scope
-            .reset(live.discarded + live.rows.len(), d.demo.is_some());
-        d.timer = d.demo.map(|_| {
-            cx.spawn(async |this, cx| {
-                let executor = cx.background_executor().clone();
-                loop {
-                    executor.timer(Duration::from_millis(200)).await;
-                    if this
-                        .update(cx, |this, cx| {
-                            this.desktop.scope.tick();
-                            if !this.wave_held() {
-                                cx.notify()
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-        });
-        cx.notify();
     }
     fn toggle_follow(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(if self.list.is_following_tail() {

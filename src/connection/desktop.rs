@@ -1,7 +1,6 @@
 use super::{view::BAUDS, *};
 use crate::{
     preferences::Preferences,
-    session::DEMOS,
     ui::{choice::suggestions, show_notice},
 };
 use gpui::{Anchor, Div, div, rgb};
@@ -18,7 +17,6 @@ use gpui_kit::{
 
 #[derive(Clone)]
 enum OptionAction {
-    Demo(usize),
     Hardware(String),
     Manual,
     Refresh,
@@ -41,15 +39,10 @@ impl ConnectionPanel {
 
     fn pick(&mut self, action: OptionAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            OptionAction::Demo(i) => self.session.update(cx, |s, cx| s.select_demo(i, cx)),
             OptionAction::Hardware(name) => {
                 self.port_input
                     .update(cx, |v, cx| v.set_value(name.clone(), window, cx));
                 self.session.update(cx, |s, cx| {
-                    if s.state == State::Demo {
-                        s.disconnect(cx)
-                    }
-                    s.demo = None;
                     s.name = name;
                     cx.notify();
                 });
@@ -69,7 +62,6 @@ impl ConnectionPanel {
 
     fn picker(&self, rate: bool, small: bool, cx: &Context<Self>) -> Popover {
         let s = self.session.read(cx);
-        let current = s.demo;
         let baud = s.settings.baud.to_string();
         let mut items = Vec::new();
         let title;
@@ -85,16 +77,17 @@ impl ConnectionPanel {
             items.push(("自定义…".into(), false, OptionAction::Custom));
         } else {
             let path = self.port_input.read(cx).value();
-            title = match current {
-                Some(i) => format!("{} · {}", DEMOS[i].0, DEMOS[i].1),
-                None if s.state == State::Loopback => "本地回环".into(),
-                None if path.is_empty() => "选择串口".into(),
-                None => path.to_string(),
+            title = if s.state == State::Loopback {
+                "本地回环".into()
+            } else if path.is_empty() {
+                "选择串口".into()
+            } else {
+                path.to_string()
             };
             for port in &self.ports {
                 items.push((
                     port.label.clone(),
-                    current.is_none() && *path == port.name,
+                    *path == port.name,
                     OptionAction::Hardware(port.name.clone()),
                 ));
             }
@@ -103,18 +96,11 @@ impl ConnectionPanel {
             if s.state == State::Idle {
                 items.push(("本地回环测试".into(), false, OptionAction::Loopback))
             }
-            for (i, (name, chip)) in DEMOS.iter().enumerate() {
-                items.push((
-                    format!("{name} · {chip}"),
-                    current == Some(i),
-                    OptionAction::Demo(i),
-                ));
-            }
         }
         let p = palette(cx);
         let id = if rate { "baud-menu" } else { "port-menu" };
         let owner = cx.entity();
-        let enabled = matches!(s.state, State::Demo | State::Idle);
+        let enabled = s.state == State::Idle;
         let trigger = button(id, title.clone())
             .px(px(5.))
             .gap(px(6.))
@@ -161,19 +147,6 @@ impl ConnectionPanel {
                 for (i, (label, checked, action)) in items.into_iter().enumerate() {
                     let owner = owner.clone();
                     let popup = popup.clone();
-                    if matches!(action, OptionAction::Demo(0)) {
-                        menu = menu.child(
-                            div()
-                                .px(px(9.))
-                                .pt(px(8.))
-                                .pb(px(5.))
-                                .border_t_1()
-                                .border_color(rgb(p.line))
-                                .text_size(px(12.))
-                                .text_color(rgb(p.sub))
-                                .child("模拟设备"),
-                        );
-                    }
                     menu = menu.child(
                         button((id, i), label.clone())
                             .h(px(31.))
@@ -194,7 +167,7 @@ impl ConnectionPanel {
             })
     }
 
-    pub(crate) fn strip(&self, width: f32, stm: bool, swd: bool, cx: &Context<Self>) -> Div {
+    pub(crate) fn strip(&self, width: f32, cx: &Context<Self>) -> Div {
         let p = palette(cx);
         let state = self.session.read(cx).state;
         let connected = state.connected();
@@ -202,28 +175,17 @@ impl ConnectionPanel {
             div()
                 .size(px(7.))
                 .rounded_full()
-                .bg(rgb(if connected || swd { p.green } else { p.sub })),
+                .bg(rgb(if connected { p.green } else { p.sub })),
         );
-        if swd {
-            return row.child(
-                div()
-                    .ml(px(5.))
-                    .font_family(MONO)
-                    .text_size(px(13.))
-                    .child("ST-LINK/V2 · SWD"),
-            );
-        }
         row.child(self.picker(false, width <= 950., cx))
-            .when(!stm && width > 1030., |r| {
+            .when(width > 1030., |r| {
                 r.child(div().mx(px(6.)).w(px(1.)).h(px(16.)).bg(rgb(p.line)))
                     .child(self.picker(true, false, cx))
             })
-            .when(!stm, |r| {
-                r.child(
-                    tool("advanced", SLIDERS, "串口设置", p.sub)
-                        .on_click(cx.listener(|t, _, w, cx| t.dialog(false, w, cx))),
-                )
-            })
+            .child(
+                tool("advanced", SLIDERS, "串口设置", p.sub)
+                    .on_click(cx.listener(|t, _, w, cx| t.dialog(false, w, cx))),
+            )
             .child(
                 Button::new("connect")
                     .h(px(30.))
@@ -233,12 +195,18 @@ impl ConnectionPanel {
                     .when(!connected, |s| s.primary())
                     .label(if connected { "断开" } else { "连接" })
                     .disabled(!connected && state != State::Idle)
-                    .on_click(cx.listener(|t, _, _, cx| t.toggle_connection(cx))),
+                    .on_click(cx.listener(move |t, _, window, cx| {
+                        if !connected && t.port_input.read(cx).value().trim().is_empty() {
+                            t.manual(window, cx);
+                        } else {
+                            t.toggle_connection(cx);
+                        }
+                    })),
             )
     }
 
     pub(crate) fn manual(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let manual = matches!(self.session.read(cx).state, State::Demo | State::Idle);
+        let manual = self.session.read(cx).state == State::Idle;
         self.dialog(manual, window, cx)
     }
 
@@ -313,7 +281,7 @@ impl ConnectionPanel {
             let pins = owner.update(cx, |panel, cx| panel.pins(cx));
             let panel = owner.read(cx);
             let state = panel.session.read(cx).state;
-            let editable = matches!(state, State::Idle | State::Demo);
+            let editable = state == State::Idle;
             let p = palette(cx);
             let save = owner.clone();
             let value = draft.clone();
@@ -397,6 +365,6 @@ impl ConnectionPanel {
 
 impl Render for ConnectionPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.strip(window.viewport_size().width.as_f32(), false, false, cx)
+        self.strip(window.viewport_size().width.as_f32(), cx)
     }
 }

@@ -14,7 +14,6 @@ pub struct Preferences {
     pub log_font: u8,
     pub sizes: bool,
     pub wrap: bool,
-    pub auto_report: bool,
     #[cfg(not(target_family = "wasm"))]
     pub auto_updates: bool,
     #[cfg(not(target_family = "wasm"))]
@@ -44,7 +43,6 @@ impl Default for Preferences {
             log_font: 15,
             sizes: false,
             wrap: true,
-            auto_report: true,
             #[cfg(not(target_family = "wasm"))]
             auto_updates: false,
             #[cfg(not(target_family = "wasm"))]

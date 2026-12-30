@@ -81,6 +81,15 @@ export async function run(browser, scenario, base) {
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
   await page.addInitScript(simulateDevice);
+  if (["timedAndSequential", "filteredCommands"].includes(scenario.name)) {
+    await page.addInitScript(() => {
+      localStorage["serial-gpui.commands"] = JSON.stringify([
+        { text: "AT", format: "Utf8", ending: "CrLf" },
+        { text: "AT+GMR", format: "Utf8", ending: "CrLf" },
+        { text: "AA 55 01 00 FE", format: "Hex", ending: "None" },
+      ]);
+    });
+  }
   const wait = ms => page.waitForTimeout(ms);
   const until = predicate => page.waitForFunction(predicate);
   // GPUI hit-tests the last painted canvas. A fixed delay can end before a single frame.

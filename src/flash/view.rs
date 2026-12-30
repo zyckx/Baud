@@ -202,21 +202,6 @@ impl FlashView {
             )
             .child(spacer())
             .child(
-                button("flash-examples", "恢复示例")
-                    .px(px(10.))
-                    .h(px(32.))
-                    .text_color(rgb(p.sub))
-                    .child("恢复示例")
-                    .when(disabled, |b| {
-                        b.opacity(0.48).cursor_default().tab_stop(false)
-                    })
-                    .when(!disabled, |b| {
-                        b.hover(|s| s.bg(rgb(p.soft))).on_click(
-                            cx.listener(|this, _, window, cx| this.reset_files(window, cx)),
-                        )
-                    }),
-            )
-            .child(
                 button("flash-add", "添加固件")
                     .px(px(10.))
                     .h(px(32.))
@@ -251,9 +236,6 @@ impl FlashView {
         let p = palette(cx);
         let f = self.current();
         let model = f.model;
-        let connected = self.connected();
-        let status = if connected { p.green } else { p.sub };
-        let (port, chip) = DEMOS[model];
         let swd = self.swd(cx);
         let mem = memory(model);
         let disabled = self.runner.is_some() || self.importing;
@@ -303,32 +285,14 @@ impl FlashView {
             .gap(px(if m.stacked { 5. } else { spacing }))
             .py(px(if m.stacked { 0. } else { padding }))
             .when(m.stacked, |s| s.flex_1())
-            .when(self.stm(), |s| {
-                s.child(field_row(
-                    "芯片型号",
-                    dropdown(&self.device, select_width, disabled),
-                    p,
-                ))
-            })
-            .when(!self.stm(), |s| {
-                s.child(field_row(
-                    "芯片型号",
-                    mono(chip).font_weight(FontWeight::SEMIBOLD),
-                    p,
-                ))
-            })
             .child(field_row(
-                if swd { "调试器" } else { "串口" },
-                mono(if swd { "ST-LINK/V2" } else { port }),
+                "芯片型号",
+                dropdown(&f.device, select_width, disabled),
                 p,
             ))
-            .child(field_row("Flash 容量", mono(&size(mem.end - mem.start)), p))
-            .when(!m.stacked, |s| {
-                if self.stm() {
-                    s.child(field_row("内核", mono(STM_MODELS[model - 3].0), p))
-                } else {
-                    s.child(field_row("MAC 地址", mono("84:F7:03:28:6B:10"), p))
-                }
+            .child(field_row("预演容量", mono(&size(mem.end - mem.start)), p))
+            .when(self.stm() && !m.stacked, |s| {
+                s.child(field_row("内核", mono(STM_MODELS[model - 3].0), p))
             });
         let params = if m.stacked {
             h_flex().justify_between()
@@ -360,7 +324,7 @@ impl FlashView {
             } else {
                 20.
             }))
-            .when(!m.stacked, |s| s.child(title(SLIDERS, "烧录参数", p)))
+            .when(!m.stacked, |s| s.child(title(SLIDERS, "预演参数", p)))
             .when(self.stm(), |s| {
                 s.child(setting(
                     "烧录方式",
@@ -441,19 +405,7 @@ impl FlashView {
             side.w(px(m.side))
                 .h_full()
                 .border_l_1()
-                .child(
-                    m.head()
-                        .child(title(IconName::Cpu, "设备", p))
-                        .child(spacer())
-                        .child(
-                            h_flex()
-                                .text_size(px(12.))
-                                .gap(px(6.))
-                                .text_color(rgb(status))
-                                .child(div().size(px(6.)).rounded_full().bg(rgb(status)))
-                                .child(if connected { "已连接" } else { "未连接" }),
-                        ),
-                )
+                .child(m.head().child(title(IconName::Cpu, "目标芯片", p)))
                 .child(board)
                 .child(facts)
         }

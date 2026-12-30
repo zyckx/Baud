@@ -30,7 +30,7 @@ impl Meter {
                 self.since = None;
                 self.rates = [0; 2];
             }
-            Feed::Data(data) | Feed::Examples(data) => {
+            Feed::Data(data) => {
                 for (dir, bytes) in data {
                     self.bytes[usize::from(*dir == Direction::Tx)] += bytes.len() as u64;
                 }
@@ -59,7 +59,6 @@ impl Workspace {
         let page = self.desktop.page;
         let flash = self.desktop.flash.read(cx);
         let divide = || div().mx(px(4.)).h(px(12.)).w(px(1.)).bg(rgb(p.line));
-        let stm = page == "flash" && flash.stm();
         let row = h_flex()
             .h(px(31.))
             .w_full()
@@ -74,7 +73,7 @@ impl Workspace {
             .font_family(MONO)
             .whitespace_nowrap();
         let mut row =
-            if stm {
+            if page == "flash" {
                 row.child(flash.link(cx)).child(spacer())
             } else {
                 let rate = |i: usize, label: &'static str, name: IconName, color: u32| {
@@ -136,17 +135,13 @@ impl Workspace {
                 ))
                 .child(divide())
             };
-        row = row.child(
-            div()
-                .font_family(SANS)
-                .child(if page == "flash" || s.demo.is_some() {
-                    "模拟设备"
-                } else if s.state == State::Online {
-                    "真实串口"
-                } else {
-                    s.state.label()
-                }),
-        );
+        row = row.child(div().font_family(SANS).child(if page == "flash" {
+            "本地预演"
+        } else if s.state == State::Online {
+            "真实串口"
+        } else {
+            s.state.label()
+        }));
         row.when(!cx.global::<Preferences>().pinned(page, "helpKeys"), |s| {
             s.child(
                 tool("keys", IconName::Keyboard, "快捷键", p.sub)

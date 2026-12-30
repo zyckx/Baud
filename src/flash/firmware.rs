@@ -35,7 +35,6 @@ pub(super) struct Firmware {
     pub bytes: u64,
     pub address: String,
     pub selected: bool,
-    pub example: bool,
     pub segments: Vec<Range<u64>>,
 }
 
@@ -46,35 +45,8 @@ impl Firmware {
             bytes,
             address: hex(address, stm),
             selected: true,
-            example: false,
             segments: Vec::new(),
         }
-    }
-
-    pub fn examples(stm: bool) -> Vec<Self> {
-        let images: &[(&str, u64, u64)] = if stm {
-            &[
-                ("controller.bin", 32768, STM_BASE),
-                ("settings.hex", 2048, STM_BASE + 0xC000),
-            ]
-        } else {
-            &[
-                ("bootloader.bin", 24576, 0),
-                ("partition-table.bin", 3072, 0x8000),
-                ("firmware.bin", 1474560, 0x10000),
-            ]
-        };
-        images
-            .iter()
-            .map(|&(name, bytes, address)| {
-                let mut f = Self::bin(name.into(), bytes, address, stm);
-                f.example = true;
-                if name.ends_with(".hex") {
-                    f.segments.push(address..address + bytes)
-                }
-                f
-            })
-            .collect()
     }
 
     fn bin_range(&self) -> Option<Range<u64>> {
@@ -346,10 +318,11 @@ mod tests {
     }
     #[test]
     fn bounds_and_gaps_follow_model_and_selection() {
-        let mut files = Firmware::examples(true);
+        let mut files = [
+            Firmware::bin("data.bin".into(), 1024, STM_BASE + 1024, true),
+            Firmware::bin("app.hex".into(), 8, STM_BASE, true),
+        ];
         files[1].segments = parse_hex(SPARSE).unwrap();
-        files[0].bytes = 1024;
-        files[0].address = "0x08000400".into();
         assert!(Layout::check(3, files.iter()).error().is_none());
         files[0].address = "0x08001000".into();
         assert_eq!(Layout::check(3, files.iter()).error(), Some("固件地址重叠"));
