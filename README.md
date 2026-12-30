@@ -3,30 +3,33 @@
   <img src="assets/baud.svg" width="136" alt="Baud">
 </picture>
 
-[在线使用](https://zyckx.github.io/serial-gpui/) · [下载发行包](https://github.com/zyckx/serial-gpui/releases/latest) · [更新记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [构建记录](https://github.com/zyckx/serial-gpui/actions/workflows/build.yml)
+[在线使用](https://zyckx.github.io/Baud/) · [下载发行包](https://github.com/zyckx/Baud/releases/latest) · [更新记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [构建记录](https://github.com/zyckx/Baud/actions/workflows/build.yml)
 
 Baud 是一款用 Rust 编写的串口调试工具。它能收发文本、十六进制数据和文件，按方向检索日志，并把设备输出的数值画成波形。串口数据在本机处理。
 
-![Windows 桌面端的终端、实时波形、快捷指令和发送帧预览](assets/desktop-terminal.png)
+![Windows 桌面端首次启动](assets/desktop-terminal.png)
 
 **选择运行方式**
 
-| 环境 | 如何启动 | 如何连接 |
+| 平台 | 安装版 | 便携版 |
 | --- | --- | --- |
-| Windows x64 | 解压 `Baud-<version>-windows-x64.zip`，运行 `baud.exe` | 点击标题栏端口列表，选设备并点「连接」 |
-| Linux x64 | 解压 `Baud-<version>-linux-x64.tar.gz`，在解压目录运行 `./baud` | 在列表中选择端口，也可按 `Ctrl + O` 输入设备路径 |
-| macOS Apple Silicon | 解压 `Baud-<version>-macos-arm64.tar.gz`，打开 `Baud.app` | 从列表选择端口，或按 `⌘ + O` 输入设备路径 |
-| macOS Intel | 解压 `Baud-<version>-macos-x64.tar.gz`，打开 `Baud.app` | 从列表选择端口，或按 `⌘ + O` 输入设备路径 |
-| 浏览器 | 在支持 Web Serial 的桌面 Chrome 或 Edge 中打开[在线版](https://zyckx.github.io/serial-gpui/) | 点击「打开串口」，在浏览器的授权窗口选择设备 |
+| Windows x64 | 运行 `windows-x64-setup.exe` | 解压 `windows-x64-portable.zip`，运行 `baud.exe` |
+| Linux x64 | 用系统软件安装器打开 `linux-x64-setup.deb` | 解压 `linux-x64-portable.tar.gz`，运行 `./baud` |
+| macOS Apple Silicon | 打开 `macos-arm64-setup.pkg` | 解压 `macos-arm64-portable.tar.gz`，打开 `Baud.app` |
+| macOS Intel | 打开 `macos-x64-setup.pkg` | 解压 `macos-x64-portable.tar.gz`，打开 `Baud.app` |
 
-包名中的 `<version>` 对应所选发行版。自托管可解压 `Baud-<version>-web.zip`，将网页文件及子目录原样部署到 HTTPS 站点，确保 `.wasm` 使用 `application/wasm`。网页绘制需要 WebGPU 或 WebGL 2。
+下载页上的文件名均以 `Baud-版本号-` 开头。安装版使用用户目录保存配置，便携版请将 `Baud.portable` 和程序保存在同一可写目录，指令和设置会写入旁边的 `data/`。macOS 应用使用本地签名，未做 Apple 公证。
+
+桌面端首次打开时不连接设备。选中真实端口并点击「连接」，也可用 `Ctrl + O` 输入设备路径。在「偏好设置」里点击「检查更新」可手动查询版本。开启「自动检查更新」后每 24 小时检查一次，发现新版时可以下载匹配当前系统和安装方式的包。
+
+浏览器可用 Chrome 或 Edge 打开[在线版](https://zyckx.github.io/Baud/)，点击「打开串口」选择设备。自托管可解压 `Baud-<version>-web.zip`，将网页文件及子目录原样部署到 HTTPS 站点，确保 `.wasm` 使用 `application/wasm`。网页绘制需要 WebGPU 或 WebGL 2。
 
 桌面端使用 [serialport](https://github.com/serialport/serialport-rs)，网页使用 [Web Serial](https://developer.chrome.com/docs/capabilities/serial)。两端共用 [GPUI Kit 1.2.0](https://gpui-kit.com/) 和 [GPUI 0.3.0](https://github.com/zed-industries/gpui/tree/v0.3.0)。[单文件交互原型](docs/serial-workbench.html) 可下载后离线打开，使用模拟设备演示界面。
 
 **没有硬件也能试用**
 
-1. 桌面端启动后默认连接模拟设备。发送 `AT+SENSOR?` 查看温度、湿度和电压，发送 `AT+ANSI?` 查看彩色日志。
-2. 想核对发送字节时，断开模拟设备，在端口列表选择「本地回环测试」。网页版直接点击「回环测试」。
+1. 在桌面端的端口列表中选择「本地回环测试」。网页版点击「回环测试」。
+2. 在发送区输入 `T:25`，选择 CRLF 并发送，检查日志和波形。回环只回显自己发送的内容。
 3. 发送区选择 HEX，输入 `01 03 00 00 00 0A`，选择 `CRC16/MODBUS` 和「无结束符」。预览应为 `01 03 00 00 00 0A C5 CD`，共 8 B。
 4. 点击「发送」，将日志格式也切到 HEX，核对 TX 和 RX 两行。连接实际设备前先退出回环，再按设备要求设置串口参数。
 
@@ -45,7 +48,7 @@ Baud 是一款用 Rust 编写的串口调试工具。它能收发文本、十六
 
 UTF-8 和 GBK 日志识别 ANSI SGR 的 16 色、256 色、真彩色、背景、粗体和下划线。文本搜索、复制和 TXT 导出会去掉颜色控制码。HEX 视图和 BIN 导出保留原始字节。
 
-每份日志在内存中保留最近 10,000 行。文本按换行和长行边界分段，行数与协议帧数可能不同。模拟设备与实际串口分别保留日志。桌面端将偏好和指令库存放在 `~/.serial-gpui/`，网页使用站点本地存储。可读取 v0.1.0 保存的指令。
+每份日志在内存中保留最近 10,000 行。文本按换行和长行边界分段，行数与协议帧数可能不同。安装版沿用 `~/.serial-gpui/`，网页使用站点本地存储。可读取 v0.1.0 保存的指令。
 
 **波形和操作栏**
 
@@ -55,11 +58,11 @@ UTF-8 和 GBK 日志识别 ANSI SGR 的 16 色、256 色、真彩色、背景、
 
 右键点击桌面标题栏或点击右上角的下拉箭头，可固定常用操作并拖动手柄排序。终端、波形和烧录分别保存布局。齿轮菜单可调整主题、动效、字号、时间戳和字节数。网页端可在[监视器](assets/preview.png)与[波形](assets/plot.png)之间切换，也可查看[搜索选区](assets/search.png)、[窄屏布局](assets/compact.png)和[折叠发送区的波形](assets/compact-plot.png)。
 
-**模拟烧录**
+**固件检查与本地预演**
 
 桌面端「烧录」页支持 ESP32、STM32 两个系列。选择芯片后添加 BIN 并填写地址，或导入 STM32 的 Intel HEX 自动读取地址与分段。程序检查 HEX 记录校验和、地址范围及固件重叠。STM32 可切换串口 ISP 与 ST-LINK / SWD。**擦除、写入、校验和复位均为模拟操作，不会改写开发板。**
 
-![STM32 固件分布与烧录参数](assets/desktop-stm32.png)
+![STM32 固件导入与预演参数](assets/desktop-stm32.png)
 
 **键盘操作**
 

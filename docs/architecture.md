@@ -12,10 +12,10 @@ flowchart LR
     IO --> Core["serial-core"]
     IO --> Native["serialport"]
     IO --> Browser["Web Serial"]
-    IO --> Local["模拟设备与本地回环"]
+    IO --> Local["本地回环"]
     Session --> Monitor["MonitorView"]
     Monitor --> Core
-    Desktop --> Flash["FlashView · 模拟烧录"]
+    Desktop --> Flash["FlashView · 固件预演"]
 ```
 
 `serial-core` 负责字节与记录处理，可以在无图形环境下单独测试。`serial-io` 负责设备读写和异步事件。两个底层包都不依赖 GPUI。应用入口在 [src/main.rs](../src/main.rs)，通过 `target_family = "wasm"` 区分网页和原生窗口。
@@ -24,21 +24,21 @@ flowchart LR
 | --- | --- | --- |
 | 编码、校验、结束符、旧指令兼容 | [帧编码](../crates/serial-core/src/frame.rs)、[发送计划](../crates/serial-core/src/plan.rs) | [帧测试](../crates/serial-core/tests/frames.rs) |
 | 分包、ANSI、筛选、冻结和选区 | [原始记录](../crates/serial-core/src/trace.rs)、[ANSI 状态](../crates/serial-core/src/ansi.rs)、[日志索引](../crates/serial-core/src/monitor.rs)、[选区](../crates/serial-core/src/monitor/selection.rs) | [ANSI 测试](../crates/serial-core/tests/ansi.rs)、`cargo test -p serial-core` |
-| 设备枚举、收发、控制线、回环 | [传输层](../crates/serial-io/src)、[会话](../src/session.rs)、[演示设备](../src/session/demo.rs) | [Web Serial 测试](../tests/serial.test.mjs)、[Linux 伪终端](../tests/linux_window.py) |
+| 设备枚举、收发、控制线、回环 | [传输层](../crates/serial-io/src)、[会话](../src/session.rs) | [Web Serial 测试](../tests/serial.test.mjs)、[Linux 伪终端](../tests/linux_window.py) |
 | 窗口、标题栏、面板和快捷键 | [工作区](../src/workspace/mod.rs)、[桌面布局](../src/workspace/desktop.rs)、[桌面操作栏](../src/workspace/bar.rs)、[按键绑定](../src/ui/shortcuts.rs) | [焦点与设备选择](../tests/web/session.mjs)、[桌面操作](interaction-review.md) |
 | 快捷指令、搜索、历史、顺序发送 | [指令目录](../src/commands/catalog.rs)、[编辑器](../src/commands/editor.rs)、[写入任务](../src/composer/transfer.rs) | [指令场景](../tests/web/commands.mjs)、[发送场景](../tests/web/sender.mjs) |
 | 日志渲染、着色和鼠标拖选 | [监视器](../src/monitor/mod.rs)、[颜色映射](../src/monitor/ansi.rs)、[桌面拖选](../src/monitor/desktop/drag.rs)、[网页日志](../src/monitor/view.rs) | `cargo test -p baud monitor`、[浏览器日志场景](../tests/web/monitor.mjs) |
 | 数值、曲线和 CSV | [数值解析](../crates/serial-core/src/series.rs)、[桌面采样](../src/monitor/desktop/samples.rs)、[桌面绘图](../src/monitor/desktop/graph.rs)、[网页绘图](../src/monitor/plot.rs) | `cargo test -p baud monitor::desktop` |
 | 主题、动效、控件和帧预览 | [主题](../src/ui/theme.rs)、[动效](../src/ui/motion.rs)、[网页布局](../src/ui/layout.rs)、[选项](../src/ui/choice.rs)、[帧编辑器](../src/ui/frame_editor.rs) | `cargo test -p baud ui::`、[浏览器场景](../tests/browser.mjs) |
 | 偏好、文件选择和导出 | [配置存储](../src/preferences.rs)、[平台接口](../src/platform)、[网页适配](../web/platform.mjs) | `cargo test -p baud platform`、[文件传输](../tests/web/sender.mjs) |
-| 固件解析和烧录模拟 | [页面状态](../src/flash/mod.rs)、[固件与地址段](../src/flash/firmware.rs)、[进度与阶段](../src/flash/simulation.rs) | `cargo test -p baud flash` |
+| 固件解析和本地预演 | [页面状态](../src/flash/mod.rs)、[固件与地址段](../src/flash/firmware.rs)、[进度与阶段](../src/flash/simulation.rs) | `cargo test -p baud flash` |
 
 **一次串口收发**
 
 1. [连接面板](../src/connection) 读取用户选择的设备和串口参数。`Session` 持有连接。网页在用户操作中调用设备选择器，取消后回到空闲状态。控制线按请求顺序更新，失败时回到最近确认的电平。
 2. `CommandLibrary` 通过 `LibraryEvent` 通知窗口填入草稿、单发或建立序列。`Composer` 与指令编辑弹窗共用帧编辑器，预览和发送都调用 `Command::bytes`。发送计划在开始前检查整个序列的编码。
 3. `serial-io` 通过有界通道与桌面工作线程或浏览器异步任务通信。网页可在等待写入时继续接收。定时、顺序和文件任务等当前写入确认后再提交下一次。若用户中途停止，当前分块完成后才更新最终计数。TX 表示写入完成，设备回包单独计入 RX。
-4. `Session` 将收发内容合并成 `Feed::Data`，桌面状态栏统计流量，`MonitorView` 更新日志和波形。信号变化通过 `PinsChanged` 通知连接面板。桌面演示日志通过 `Feed::Examples` 初始化，与实际串口分开保留。
+4. `Session` 将收发内容合并成 `Feed::Data`，桌面状态栏统计流量，`MonitorView` 更新日志和波形。信号变化通过 `PinsChanged` 通知连接面板。
 5. 日志保存原始字节。文本视图解码后解析 ANSI SGR 的颜色和字形，搜索与复制使用可见文本。HEX 和原始字节导出读取原始数据。暂停会冻结当前快照，新数据仍写入有容量上限的实时日志。
 
 **界面状态**
@@ -47,7 +47,7 @@ flowchart LR
 - 指令列表的点击回调共享渲染时的只读快照。搜索结果保留原列表索引，批量发送按索引排序，筛选不改变已选项。编辑先在副本上进行，持久化成功后才替换内存数据。已写入的指令通过 `ComposerEvent` 回到指令库。
 - 日志按绝对行号保存选区和搜索前的滚动位置。虚拟列表只替换本批次淘汰或变化的行。鼠标拖选用可见行的实际字形布局命中字符，再以记录 ID 和 UTF-8 字节偏移保存选区端点。
 - 桌面右栏和波形页共用采样窗口。波形增量解析以 LF 结束的接收行，保留最近 60 秒内至多 10,000 条采样。波形和日志可以独立暂停。网页波形沿用日志的方向筛选。
-- 桌面烧录页分别保存 ESP32 和 STM32 的固件、地址、参数与日志。选择模拟板会同步演示端口。实际文件用于解析和校验，擦除、写入、校验与复位阶段由计时器驱动，不向串口写入固件。
+- 桌面烧录页分别保存 ESP32 和 STM32 的固件、地址、参数与日志。实际文件用于解析和校验，擦除、写入、校验与复位阶段由计时器驱动，不向串口写入固件。
 
 **开源参考**
 
