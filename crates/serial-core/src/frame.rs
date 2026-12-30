@@ -121,8 +121,8 @@ fn read_format<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Format, D::Erro
 }
 
 impl Command {
-    pub fn bytes(&self) -> Result<Vec<u8>, &'static str> {
-        let mut bytes = match self.format {
+    fn payload(&self) -> Result<Vec<u8>, &'static str> {
+        Ok(match self.format {
             Format::Hex => parse_hex(&self.text)?,
             Format::Utf8 => self.text.as_bytes().to_vec(),
             Format::Gbk => {
@@ -132,7 +132,24 @@ impl Command {
                 }
                 encoded.into_owned()
             }
-        };
+        })
+    }
+
+    /// Changing the editor view converts the payload, never the checksum or ending.
+    pub fn converted_text(&self, target: Format) -> Result<String, &'static str> {
+        let payload = self.payload()?;
+        match target {
+            Format::Hex => Ok(hex_bytes(&payload)),
+            Format::Utf8 => String::from_utf8(payload).map_err(|_| "无法按 UTF-8 解码，已保留 HEX"),
+            Format::Gbk => encoding_rs::GBK
+                .decode_without_bom_handling_and_without_replacement(&payload)
+                .map(|s| s.into_owned())
+                .ok_or("无法按 GBK 解码，已保留 HEX"),
+        }
+    }
+
+    pub fn bytes(&self) -> Result<Vec<u8>, &'static str> {
+        let mut bytes = self.payload()?;
         if bytes.is_empty() && (self.ending == Ending::None || self.checksum != Checksum::None) {
             return Err("请输入发送内容");
         }
@@ -184,4 +201,29 @@ pub fn hex_bytes(bytes: &[u8]) -> String {
         write!(s, "{byte:02X}").unwrap();
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_conversions_leave_framing_out_of_the_draft() {
+        for format in [Format::Gbk, Format::Utf8] {
+            let mut cmd = Command {
+                text: "温度?".into(),
+                format,
+                ending: Ending::CrLf,
+                checksum: Checksum::Modbus,
+                ..Default::default()
+            };
+            let original = cmd.bytes().unwrap();
+            cmd.text = cmd.converted_text(Format::Hex).unwrap();
+            cmd.format = Format::Hex;
+            assert_eq!(cmd.bytes().unwrap(), original);
+            assert_eq!(cmd.converted_text(format).unwrap(), "温度?");
+            cmd.text = "FF".into();
+            assert!(cmd.converted_text(format).is_err());
+        }
+    }
 }

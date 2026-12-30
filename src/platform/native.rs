@@ -60,20 +60,29 @@ pub fn pick_file(
             return Ok(None);
         };
         executor
-            .spawn(async move {
-                let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                Ok(Some(InputFile { name, size, path }))
-            })
+            .spawn(async move { InputFile::from_path(path).map(Some) })
             .await
     }
 }
 
 impl InputFile {
+    pub fn from_path(path: PathBuf) -> Result<Self, String> {
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("请选择文件".into());
+        }
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Ok(Self {
+            name,
+            size: meta.len(),
+            path,
+        })
+    }
+
     pub fn chunks(&self) -> Receiver<Result<Vec<u8>, String>> {
         let (tx, rx) = async_channel::bounded(1);
         let path = self.path.clone();
@@ -138,11 +147,10 @@ mod tests {
     fn file_stream_matches_the_source_and_reports_short_reads() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock");
         let original = std::fs::read(&path).unwrap();
-        let mut file = InputFile {
-            name: "Cargo.lock".into(),
-            size: original.len() as u64,
-            path,
-        };
+        let mut file = InputFile::from_path(path).unwrap();
+        assert_eq!(file.name, "Cargo.lock");
+        assert_eq!(file.size, original.len() as u64);
+        assert!(InputFile::from_path(PathBuf::from(env!("CARGO_MANIFEST_DIR"))).is_err());
         let chunks = file.chunks();
         let mut copy = Vec::new();
         while let Ok(result) = chunks.recv_blocking() {
