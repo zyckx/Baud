@@ -14576,7 +14576,7 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------
 MIT License (MIT)
-  baud 0.2.0
+  baud 0.3.0
 
 MIT License
 
@@ -14603,8 +14603,8 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------
 MIT License (MIT)
-  serial-core 0.2.0
-  serial-io 0.2.0
+  serial-core 0.3.0
+  serial-io 0.3.0
   block2 0.6.2
   harfrust 0.5.2
   libm 0.2.16
