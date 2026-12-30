@@ -15,15 +15,28 @@ env:
 
 jobs:
   desktop:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.package }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-24.04
+            package: linux-x64
+          - os: windows-latest
+            package: windows-x64
+          - os: macos-latest
+            package: macos-arm64
+          - os: macos-26-intel
+            package: macos-x64
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -36,8 +49,12 @@ jobs:
             ~/.cargo/registry
             target/release
           key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: desktop-${{ runner.os }}-${{ runner.arch }}-
       - if: runner.os == 'Linux'
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          python -B -m unittest discover -s tests -p test_package.py -v
+          cargo clippy --workspace --all-targets --locked --release -- -D warnings
       - run: cargo test --workspace --locked --release
       - run: cargo build --workspace --locked --release
       - name: Exercise the native window against a pseudo-terminal
@@ -49,36 +66,13 @@ jobs:
           name: linux-failure
           path: output/linux-failure.png
           if-no-files-found: ignore
-      - name: Package
-        shell: bash
-        run: |
-          mkdir -p package
-          cp LICENSE THIRD_PARTY_LICENSES.txt assets/LICENSE-LUCIDE.txt assets/fonts/OFL*.txt package/
-          case "$RUNNER_OS" in
-            Windows) cp target/release/baud.exe package/ ;;
-            Linux) cp target/release/baud package/ ;;
-            macOS)
-              app="package/Baud.app/Contents"
-              mkdir -p "$app/MacOS" "$app/Resources"
-              cp target/release/baud "$app/MacOS/"
-              cp assets/Info.plist "$app/"
-              cp assets/serial.icns "$app/Resources/"
-              codesign -s - --force "package/Baud.app"
-              codesign --verify "package/Baud.app"
-              ;;
-          esac
-          name="Baud-$RUNNER_OS-$RUNNER_ARCH"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            7z a -tzip "$name.zip" ./package/*
-          else
-            tar -czf "$name.tar.gz" -C package .
-          fi
+      - name: Package and check executable architecture
+        run: python scripts/package.py ${{ matrix.package }}
       - uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ runner.os }}-${{ runner.arch }}
-          path: |
-            Baud-*.tar.gz
-            Baud-*.zip
+          name: package-${{ matrix.package }}
+          path: dist/release/Baud-*
+          compression-level: 0
           if-no-files-found: error
 
   web:
@@ -86,6 +80,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -98,6 +97,7 @@ jobs:
             target/web
             target/wasm32-unknown-unknown/web
           key: browser-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: browser-
       - name: Install wasm-bindgen
         run: |
           version=0.2.131
@@ -110,8 +110,10 @@ jobs:
       - name: Test the GPUI canvas with a simulated Web Serial device
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
+          node tests/flash-prototype.mjs
           python3 -m http.server 8080 --directory dist/web --bind 127.0.0.1 &
           trap 'kill "$!"' EXIT
+          curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           node tests/browser.mjs
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -119,18 +121,44 @@ jobs:
           name: browser-failure
           path: output/playwright/failure.png
           if-no-files-found: ignore
+      - run: python scripts/package.py web
       - uses: actions/upload-artifact@v7
         with:
-          name: web
-          path: dist/web
+          name: package-web
+          path: dist/release/Baud-*-web.zip
+          compression-level: 0
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main'
         with:
           path: dist/web
 
-  publish:
+  verify:
     needs: [desktop, web]
-    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist/release
+      - run: python scripts/package.py verify
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-release
+          path: dist/release/*
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
