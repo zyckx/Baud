@@ -139,7 +139,8 @@ impl MonitorView {
     }
 
     fn record(&mut self, dir: Direction, bytes: &[u8]) {
-        if let Some((removed, kept)) = self.monitor.push(dir, bytes, &platform::clock()) {
+        if let Some(delta) = self.monitor.push(dir, bytes, &platform::clock()) {
+            let (removed, kept) = (delta.dropped, delta.retained);
             if removed != 0 {
                 self.list.splice(0..removed, 0);
             }

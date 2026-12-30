@@ -9,7 +9,7 @@ mod trace;
 
 pub use ansi::{AnsiColor, AnsiSpan, AnsiStyle};
 pub use frame::{Checksum, Command, Ending, Format, hex_bytes, parse_hex};
-pub use monitor::Monitor;
+pub use monitor::{ListDelta, Monitor};
 pub use plan::SendPlan;
 pub use series::{Point, Series};
 pub use trace::{Direction, MAX_ROWS, Record, Trace};
