@@ -18,8 +18,6 @@ jobs:
     permissions:
       actions: read
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,6 +26,8 @@ jobs:
         with:
           node-version: 24
       - name: Match the tag to a successful main build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node scripts/package.mjs version)
           test "$GITHUB_REF_NAME" = "v$version"
@@ -50,8 +50,15 @@ jobs:
           cmp "$RUNNER_TEMP/build-sums.txt" dist/release/SHA256SUMS.txt
           cd dist/release
           sha256sum --check SHA256SUMS.txt
+      - name: Sign the verified desktop update manifest
+        env:
+          BAUD_UPDATE_PUBLIC_KEY: ${{ vars.BAUD_UPDATE_PUBLIC_KEY }}
+          BAUD_UPDATE_PRIVATE_KEY: ${{ secrets.BAUD_UPDATE_PRIVATE_KEY }}
+        run: node scripts/update.mjs sign
       - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Baud $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md" --latest \
-            dist/release/Baud-* dist/release/SHA256SUMS.txt
+            dist/release/Baud-* dist/release/SHA256SUMS.txt dist/release/update.json dist/release/update.sig

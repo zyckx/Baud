@@ -18,6 +18,8 @@ jobs:
     name: ${{ matrix.package }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      BAUD_UPDATE_PUBLIC_KEY: ${{ vars.BAUD_UPDATE_PUBLIC_KEY }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +64,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           cargo fmt --all --check
-          node --test tests/package.test.mjs
+          node --test tests/package.test.mjs tests/update.test.mjs
           cargo clippy --workspace --all-targets --locked --release -- -D warnings
       - run: cargo test --workspace --locked --release
       - run: cargo build --workspace --locked --release
@@ -152,6 +154,11 @@ jobs:
           merge-multiple: true
           path: dist/release
       - run: node scripts/package.mjs verify
+      - name: Check the update key in all desktop executables
+        if: vars.BAUD_UPDATE_PUBLIC_KEY != ''
+        env:
+          BAUD_UPDATE_PUBLIC_KEY: ${{ vars.BAUD_UPDATE_PUBLIC_KEY }}
+        run: node scripts/update.mjs check
       - uses: actions/upload-artifact@v7
         with:
           name: verified-release

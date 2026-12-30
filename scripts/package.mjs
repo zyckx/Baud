@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -107,6 +107,7 @@ Section: utils
 Priority: optional
 Maintainer: Baud <zyckx@users.noreply.github.com>
 Depends: libc6, libgcc-s1, libudev1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libvulkan1
+Recommends: pkexec | policykit-1
 Description: Serial terminal and real-time plotter
 `);
   writeFileSync(join(root, "usr/share/applications/baud.desktop"), `[Desktop Entry]
@@ -123,6 +124,38 @@ Categories=Development;Utility;
   for (const f of licenses) copyFileSync(f, join(root, "usr/share/doc/baud", f === "LICENSE" ? "copyright" : basename(f)));
   run("dpkg-deb", ["--root-owner-group", "--build", root, setup]);
   run("dpkg-deb", ["--info", setup]);
+}
+
+const macExe = "Applications/" + app + "/MacOS/baud";
+const macHelper = "Library/PrivilegedHelperTools/io.github.zyckx.Baud.updater";
+
+export function prepareMacPackage(folder, dir, setup, value) {
+  // Keep the signed portable bundle separate from the installer payload.
+  const root = join(dir, "pkg"), components = join(dir, "components.plist");
+  cpSync(join(folder, "Baud.app"), join(root, "Applications/Baud.app"), { recursive: true });
+  mkdirSync(dirname(join(root, macHelper)), { recursive: true });
+  copyFileSync(join(root, macExe), join(root, macHelper));
+  chmodSync(join(root, macHelper), 0o755);
+  writeFileSync(components, `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array><dict>
+  <key>RootRelativeBundlePath</key><string>Applications/Baud.app</string>
+  <key>BundleIsRelocatable</key><false/>
+  <key>BundleIsVersionChecked</key><false/>
+  <key>BundleHasStrictIdentifier</key><true/>
+  <key>BundleOverwriteAction</key><string>upgrade</string>
+</dict></array></plist>
+`);
+  return ["--root", root, "--install-location", "/", "--ownership", "recommended", "--component-plist", components,
+    "--identifier", text(plist).match(/CFBundleIdentifier<\/key>\s*<string>([^<]+)/)[1], "--version", value, setup];
+}
+
+export function verifyMacPayload(payload, bom) {
+  const paths = s => s.replace(/^\.?\//gm, "").split(/\r?\n/);
+  const files = paths(payload);
+  for (const name of [macExe, macHelper]) assert(files.includes(name), "Missing PKG file: " + name);
+  const row = paths(bom).find(line => line.startsWith(macHelper + "\t"));
+  const [, mode, uid, gid] = row?.split("\t") ?? [];
+  assert((parseInt(mode, 8) & 0o7777) === 0o755 && uid === "0" && gid === "0", "Expected root:wheel 0755 updater");
 }
 
 function verifySetup(file, target, value) {
@@ -163,9 +196,11 @@ export function build(target, value, destination = out) {
       const bundle = join(folder, "Baud.app");
       run("codesign", ["-s", "-", "--force", bundle]);
       run("codesign", ["--verify", "--strict", bundle]);
-      run("pkgbuild", ["--root", folder, "--install-location", "/Applications", "--identifier",
-        text(plist).match(/CFBundleIdentifier<\/key>\s*<string>([^<]+)/)[1], "--version", value, setup]);
-      assert(execFileSync("pkgutil", ["--payload-files", setup], { encoding: "utf8" }).includes(app + "/MacOS/baud"));
+      run("pkgbuild", prepareMacPackage(folder, dir, setup, value));
+      const expanded = join(dir, "expanded");
+      run("pkgutil", ["--expand", setup, expanded]);
+      verifyMacPayload(execFileSync("pkgutil", ["--payload-files", setup], { encoding: "utf8" }),
+        execFileSync("lsbom", ["-f", "-p", "fmug", join(expanded, "Bom")], { encoding: "utf8" }));
     }
     if (setup) {
       verifySetup(setup, target, value);
