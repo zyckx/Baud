@@ -1,5 +1,5 @@
 Baud
-https://github.com/zyckx/serial-gpui
+https://github.com/zyckx/Baud
 
 This distribution includes software from the Rust crates listed below.
 Corresponding source packages are available from https://crates.io/crates/<name>/<version>.

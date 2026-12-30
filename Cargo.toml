@@ -23,7 +23,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Cross-platform serial terminal for the browser and desktop, built with GPUI Kit"
-repository = "https://github.com/zyckx/serial-gpui"
+repository = "https://github.com/zyckx/Baud"
 publish = false
 
 [dependencies]
