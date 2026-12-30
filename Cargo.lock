@@ -659,7 +659,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baud"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "async-channel",
  "embed-resource",
@@ -6454,7 +6454,7 @@ dependencies = [
 
 [[package]]
 name = "serial-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "encoding_rs",
  "serde",
@@ -6463,7 +6463,7 @@ dependencies = [
 
 [[package]]
 name = "serial-io"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "async-channel",
  "futures",

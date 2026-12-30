@@ -863,9 +863,9 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  baud 0.3.1
-  serial-core 0.3.1
-  serial-io 0.3.1
+  baud 0.3.2
+  serial-core 0.3.2
+  serial-io 0.3.2
   as-raw-xcb-connection 1.0.1
   cmov 0.5.4
   ctutils 0.4.9

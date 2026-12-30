@@ -1,3 +1,26 @@
+## 0.3.2
+
+桌面端现在可以读取、备份、校验和烧录 ESP32 与 STM32 固件。**点击「确认烧录」会实际改写设备的 Flash。** 首次操作建议先做完整备份。
+
+- **ESP32** 支持 S3、C6 和 P4。内置 espflash，可识别芯片和 Flash 容量，按指定地址写入一个或多个 BIN。按需擦除时保留首尾扇区中写入范围外的数据。
+- **STM32** 支持 F103C8T6、F411CEU6 和 F407VGT6，可通过串口 ISP 或 ST-LINK / SWD 操作 BIN 和分段 Intel HEX。需先安装 [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html)。
+- **读取与备份** 支持按地址读取或导出整片主 Flash。校验通过后保存 BIN，并在日志中记录 SHA-256。中途停止不会留下不完整的目标文件。
+- **独立校验** 按勾选的固件地址逐字节比对，发现差异时显示首个不一致的地址。校验不会擦写 Flash。
+- 项目许可证改为 [Apache-2.0](https://github.com/zyckx/Baud/blob/v0.3.2/LICENSE)。第三方组件保留各自的许可证。
+
+ESP32-S3 已完成 16 MB 实板备份、写回和整片回读比对。STM32 已通过命令行接口模拟测试，尚未验证实板。
+
+| 平台 | 安装版 | 便携版 |
+| --- | --- | --- |
+| Windows x64 | [EXE](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-windows-x64-portable.zip) |
+| Linux x64 | [DEB](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-linux-x64-setup.deb) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-linux-x64-portable.tar.gz) |
+| macOS Apple Silicon | [PKG](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-macos-arm64-setup.pkg) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-macos-arm64-portable.tar.gz) |
+| macOS Intel | [PKG](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-macos-x64-setup.pkg) | [TAR.GZ](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-macos-x64-portable.tar.gz) |
+
+便携版解压后请保留 `Baud.portable` 和同目录的配置文件。macOS 应用使用本地签名，安装包未做 Apple 公证。固件读写仅限桌面端。
+
+[在线使用](https://zyckx.github.io/Baud/) · [Web 自托管包](https://github.com/zyckx/Baud/releases/download/v0.3.2/Baud-0.3.2-web.zip) · [SHA-256 校验文件](https://github.com/zyckx/Baud/releases/download/v0.3.2/SHA256SUMS.txt) · [使用说明](https://github.com/zyckx/Baud/blob/v0.3.2/README.md) · [完整变更](https://github.com/zyckx/Baud/compare/v0.3.1...v0.3.2)
+
 ## 0.3.1
 
 桌面端增加手动检查更新和自动检查开关。自动检查默认关闭，开启后每 24 小时检查一次。有新版本时，点击「下载更新」可获取与当前系统和安装方式匹配的文件。
