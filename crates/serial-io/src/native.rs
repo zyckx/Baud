@@ -95,7 +95,7 @@ fn pump(
                     Pin::Dtr => port.write_data_terminal_ready(level),
                     Pin::Rts => port.write_request_to_send(level),
                 };
-                send(Event::Signal(pin, level, result.map_err(|e| e.to_string())))?;
+                send(Event::Signal(pin, result.map_err(|e| e.to_string())))?;
             }
             Ok(Request::ReadPins) => {
                 let inputs = (|| -> serialport::Result<_> {

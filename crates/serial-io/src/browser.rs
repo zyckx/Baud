@@ -148,7 +148,7 @@ async fn pump(
                 }
                 Request::Signal(pin, level) => {
                     let result = port.set_pin(pin == Pin::Dtr, level).await.map_err(message);
-                    send(Event::Signal(pin, level, result)).await?;
+                    send(Event::Signal(pin, result)).await?;
                 }
                 Request::ReadPins => {
                     let status = port

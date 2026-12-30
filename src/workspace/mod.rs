@@ -1,31 +1,40 @@
+#[cfg(target_family = "wasm")]
+use crate::ui::{controls::panel, layout::*, shortcuts::*, theme::*};
 use crate::{
     commands::{CommandLibrary, LibraryEvent},
     composer::{Composer, ComposerEvent},
-    connection::{ConnectionPanel, DismissSidebar},
+    connection::ConnectionPanel,
     monitor::MonitorView,
     preferences::Preferences,
     session::Session,
-    ui::{Notice, controls::panel, theme::*, watch_notices},
+    ui::watch_notices,
 };
-use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, Window, div, prelude::*, px,
-    rgb, rgba,
-};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui::{Context, Entity, FocusHandle, Window, prelude::*};
+#[cfg(target_family = "wasm")]
+use gpui::{Render, px, rgb};
+use gpui_kit::component::WindowExt;
+#[cfg(target_family = "wasm")]
+use gpui_kit::component::{Placement, h_flex, v_flex};
 
+#[cfg(not(target_family = "wasm"))]
+mod bar;
+#[cfg(not(target_family = "wasm"))]
+mod desktop;
+#[cfg(target_family = "wasm")]
 mod header;
+#[cfg(not(target_family = "wasm"))]
+mod status;
 
 pub struct Workspace {
+    #[cfg(not(target_family = "wasm"))]
+    desktop: desktop::Desktop,
     focus: FocusHandle,
     session: Entity<Session>,
     connection: Entity<ConnectionPanel>,
     monitor: Entity<MonitorView>,
     library: Entity<CommandLibrary>,
     composer: Entity<Composer>,
-    show_settings: bool,
 }
-
-impl EventEmitter<Notice> for Workspace {}
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -37,36 +46,46 @@ impl Workspace {
         let monitor = cx.new(|cx| MonitorView::new(&session, window, cx));
         let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
         let library = cx.new(CommandLibrary::new);
+        #[cfg(not(target_family = "wasm"))]
+        let desktop = {
+            library.update(cx, |lib, cx| lib.bind_composer(&composer, cx));
+            let desktop = desktop::Desktop::new(&session, &monitor, &connection, window, cx);
+            session.update(cx, |s, cx| s.connect_demo(cx));
+            desktop
+        };
 
         watch_notices(&session, window, cx);
         watch_notices(&connection, window, cx);
         watch_notices(&monitor, window, cx);
         watch_notices(&composer, window, cx);
         watch_notices(&library, window, cx);
-        watch_notices(&cx.entity(), window, cx);
-        cx.observe(&session, |this, session, cx| {
-            if session.read(cx).state.connected() {
-                this.show_settings = false;
+        #[cfg(target_family = "wasm")]
+        cx.observe_in(&session, window, |_, session, window, cx| {
+            if session.read(cx).state.connected() && window.has_active_sheet(cx) {
+                window.close_sheet(cx);
             }
             cx.notify();
         })
         .detach();
-        cx.subscribe(&connection, |this, _, _: &DismissSidebar, cx| {
-            this.show_settings = false;
-            cx.notify();
+        #[cfg(target_family = "wasm")]
+        cx.observe_window_bounds(window, |_, window, cx| {
+            if !layout(window).compact && window.has_active_sheet(cx) {
+                window.close_sheet(cx);
+            }
         })
         .detach();
         cx.subscribe_in(&library, window, Self::on_library).detach();
         cx.subscribe_in(&composer, window, Self::on_composer)
             .detach();
         Self {
+            #[cfg(not(target_family = "wasm"))]
+            desktop,
             focus,
             session,
             connection,
             monitor,
             library,
             composer,
-            show_settings: false,
         }
     }
 
@@ -78,16 +97,23 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            #[cfg(target_family = "wasm")]
             LibraryEvent::Add => {
                 let draft = self.composer.read(cx).command(cx);
                 self.library
                     .update(cx, |lib, cx| lib.add(draft, window, cx));
             }
             LibraryEvent::Recall(command) => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.desktop.wide = false;
+                    cx.notify();
+                }
+                if window.has_active_sheet(cx) {
+                    window.close_sheet(cx);
+                }
                 self.composer
                     .update(cx, |s, cx| s.recall(command, window, cx));
-                self.show_settings = false;
-                cx.notify();
             }
             LibraryEvent::Send(cmd) => self
                 .composer
@@ -111,35 +137,35 @@ impl Workspace {
                 .library
                 .update(cx, |lib, cx| lib.add(cmd.clone(), window, cx)),
             ComposerEvent::EndSequence => self.library.update(cx, |lib, cx| lib.end_sequence(cx)),
+            #[cfg(target_family = "wasm")]
             ComposerEvent::SelectCommands => {
-                self.show_settings = true;
                 self.connection.update(cx, |s, cx| s.collapse(cx));
-                cx.notify();
+                self.open_sidebar(window, cx);
             }
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = &event.keystroke;
-        let hot = key.modifiers.control || key.modifiers.platform;
-        match key.key.as_str() {
-            "f" if hot => self.monitor.update(cx, |m, cx| m.search(true, window, cx)),
-            "c" if hot && key.modifiers.shift => self.monitor.update(cx, |m, cx| m.copy_log(cx)),
-            "enter" if hot => self.composer.update(cx, |s, cx| s.send(cx)),
-            "escape" if self.show_settings => {
-                self.show_settings = false;
-                cx.notify();
-            }
-            "escape" if self.monitor.read(cx).searching => {
-                self.monitor.update(cx, |m, cx| m.search(false, window, cx));
-                self.focus.focus(window, cx);
-            }
-            _ => return,
-        }
-        window.prevent_default();
-        cx.stop_propagation();
+    #[cfg(target_family = "wasm")]
+    fn open_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let connection = self.connection.clone();
+        let library = self.library.clone();
+        window.open_sheet_at(Placement::Left, cx, move |sheet, _, cx| {
+            sheet
+                .size(px(SIDEBAR + 10.))
+                .p_0()
+                .resizable(false)
+                .title(
+                    h_flex()
+                        .gap(px(6.))
+                        .child(Self::theme_button(cx).w(px(110.)).label("切换主题"))
+                        .child(Self::repo_button(cx)),
+                )
+                .child(connection.clone())
+                .child(library.clone())
+        });
     }
 
+    #[cfg(target_family = "wasm")]
     fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
         panel(palette(cx))
             .w(px(SIDEBAR))
@@ -157,6 +183,7 @@ impl Workspace {
     }
 }
 
+#[cfg(target_family = "wasm")]
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Layout {
@@ -173,7 +200,27 @@ impl Render for Workspace {
             .text_size(px(14.))
             .line_height(px(20.))
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(Self::key))
+            .key_context("SerialWorkspace")
+            .on_action(cx.listener(|this, _: &FindLog, window, cx| {
+                this.monitor.update(cx, |m, cx| m.search(true, window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &CopyVisible, _, cx| {
+                this.monitor.update(cx, |m, cx| m.copy_log(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleComposer, window, cx| {
+                this.composer
+                    .update(cx, |s, cx| s.toggle_collapsed(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &SendOrStop, window, cx| {
+                this.composer.update(cx, |s, cx| s.send(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &CloseLogFilter, window, cx| {
+                if this.monitor.read(cx).searching() {
+                    this.monitor.update(cx, |m, cx| m.search(false, window, cx));
+                } else {
+                    cx.propagate();
+                }
+            }))
             .child(self.header(compact, slim, cx))
             .child(
                 h_flex()
@@ -194,25 +241,5 @@ impl Render for Workspace {
                             .child(self.composer.clone()),
                     ),
             )
-            .when(compact && self.show_settings, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(rgba(0x07102066))
-                        .p(px(10.))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(px(SIDEBAR))
-                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                    this.show_settings = false;
-                                    cx.notify();
-                                }))
-                                .child(self.sidebar(cx)),
-                        ),
-                )
-            })
     }
 }

@@ -10,6 +10,23 @@ pub struct Preferences {
     pub dark: bool,
     pub monitor: Format,
     pub show_time: bool,
+    pub motion: bool,
+    pub log_font: u8,
+    pub sizes: bool,
+    pub wrap: bool,
+    pub auto_report: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub bars: std::collections::BTreeMap<String, Vec<ToolSlot>>,
+    #[cfg(not(target_family = "wasm"))]
+    #[serde(skip)]
+    pub pin_limit: usize,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct ToolSlot {
+    pub id: String,
+    pub enabled: bool,
 }
 
 impl Default for Preferences {
@@ -19,6 +36,18 @@ impl Default for Preferences {
             dark: false,
             monitor: Format::Utf8,
             show_time: true,
+            motion: true,
+            log_font: 15,
+            sizes: false,
+            wrap: true,
+            auto_report: true,
+            #[cfg(not(target_family = "wasm"))]
+            bars: ["terminal", "wave", "flash"]
+                .into_iter()
+                .map(|page| (page.into(), Self::default_bar(page)))
+                .collect(),
+            #[cfg(not(target_family = "wasm"))]
+            pin_limit: usize::MAX,
         }
     }
 }
@@ -35,6 +64,39 @@ pub fn save(key: &str, value: &impl serde::Serialize) -> Result<(), String> {
     platform::save_local(key, &json)
 }
 impl Preferences {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn default_bar(page: &str) -> Vec<ToolSlot> {
+        let tools: &[&str] = match page {
+            "terminal" => &[
+                "find",
+                "logPause",
+                "look",
+                "exportLog",
+                "clear",
+                "drawerToggle",
+                "helpKeys",
+            ],
+            "wave" => &["look", "holdWave", "csv", "helpKeys"],
+            _ => &["look", "fvDownload", "fvClear", "helpKeys"],
+        };
+        tools
+            .iter()
+            .map(|&id| ToolSlot {
+                id: id.into(),
+                enabled: matches!(id, "find" | "logPause" | "look"),
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn pinned(&self, page: &str, id: &str) -> bool {
+        self.bars[page]
+            .iter()
+            .filter(|slot| slot.enabled)
+            .take(self.pin_limit)
+            .any(|slot| slot.id == id)
+    }
+
     pub fn update(cx: &mut App, change: impl FnOnce(&mut Self)) -> Result<(), String> {
         let prefs = cx.global_mut::<Self>();
         change(prefs);

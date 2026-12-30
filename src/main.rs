@@ -6,6 +6,8 @@ extern crate gpui_kit as gpui;
 mod commands;
 mod composer;
 mod connection;
+#[cfg(not(target_family = "wasm"))]
+mod flash;
 mod monitor;
 mod platform;
 mod preferences;
@@ -51,12 +53,15 @@ fn run(app: Application) {
             ])
             .expect("IBM Plex");
         gpui_kit::init(cx);
+        ui::shortcuts::init(cx);
         gpui_kit::component::set_locale("zh-CN");
         let prefs = preferences::load::<Preferences>("preferences")
             .ok()
             .flatten()
             .unwrap_or_default();
         apply_theme(prefs.dark, cx);
+        #[cfg(not(target_family = "wasm"))]
+        ui::motion::configure(prefs.motion, cx);
         cx.set_global(prefs);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -65,15 +70,19 @@ fn run(app: Application) {
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1180.), px(790.)), cx);
+        #[cfg(not(target_family = "wasm"))]
+        let options = gpui_kit::component::TitleBar::window_options();
+        #[cfg(target_family = "wasm")]
+        let options = WindowOptions::default();
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(550.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Baud".into()),
-                    ..Default::default()
+                    ..options.titlebar.unwrap_or_default()
                 }),
-                ..Default::default()
+                ..options
             },
             cx,
             |window, cx| {

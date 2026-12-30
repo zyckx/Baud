@@ -1,13 +1,12 @@
 use super::CommandLibrary;
+use crate::ui::shortcuts::SavePreset;
 use crate::ui::{controls::*, frame_editor::FrameEditor, icons::*, theme::*, watch_notices};
 use gpui::{
-    Context, Entity, Focusable, FontWeight, KeyDownEvent, Render, WeakEntity, Window, div,
-    prelude::*, px, rgb,
+    Context, Entity, Focusable, FontWeight, Render, WeakEntity, Window, div, prelude::*, px, rgb,
 };
 use gpui_kit::component::{
     Disableable, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    dialog::DialogEntrance,
     h_flex,
     input::{Input, InputState},
     v_flex,
@@ -33,12 +32,21 @@ impl CommandLibrary {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = field_input("留空时显示指令内容", &cmd.name, window, cx);
+        let name = field_input(
+            if cfg!(target_family = "wasm") {
+                "留空时显示指令内容"
+            } else {
+                "例如，读取温度"
+            },
+            &cmd.name,
+            window,
+            cx,
+        );
         let focus = name.focus_handle(cx);
         let frame = cx.new(|cx| FrameEditor::new(cmd, true, window, cx));
         watch_notices(&frame, window, cx);
         let library = cx.weak_entity();
-        let count = self.saved.len() + usize::from(index.is_none());
+        let count = self.catalog.saved.len() + usize::from(index.is_none());
         let editor = cx.new(|_| Editor {
             library,
             name,
@@ -53,16 +61,25 @@ impl CommandLibrary {
             if initial.replace(false) {
                 focus.focus(window, cx);
             }
+            #[cfg(not(target_family = "wasm"))]
+            let entrance = crate::ui::motion::dialog(cx);
+            #[cfg(target_family = "wasm")]
+            let entrance = gpui_kit::component::dialog::DialogEntrance::Fade;
             dialog
-                .title(if index.is_some() {
-                    "编辑指令"
-                } else {
-                    "添加指令"
+                .title(match (cfg!(target_family = "wasm"), index.is_some()) {
+                    (false, true) => "编辑快捷指令",
+                    (false, false) => "新建快捷指令",
+                    (true, true) => "编辑指令",
+                    (true, false) => "添加指令",
                 })
                 .centered()
-                .width(px(516.))
-                .overlay_closable(false)
-                .entrance(DialogEntrance::Fade)
+                .width(px(if cfg!(target_family = "wasm") {
+                    516.
+                } else {
+                    445.
+                }))
+                .overlay_closable(cfg!(not(target_family = "wasm")))
+                .entrance(entrance)
                 .child(editor.clone())
         });
     }
@@ -75,6 +92,12 @@ impl Editor {
             cmd.name = self.name.read(cx).value().trim().to_string();
             cmd
         });
+        if cfg!(not(target_family = "wasm")) && command.as_ref().is_some_and(|c| c.text.is_empty())
+        {
+            self.error = Some("输入指令内容".into());
+            cx.notify();
+            return;
+        }
         match self.library.update(cx, |lib, cx| {
             lib.replace(self.original, self.position, command, cx)
         }) {
@@ -94,25 +117,30 @@ impl Render for Editor {
             .w_full()
             .gap(px(14.))
             .font_family(SANS)
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if e.keystroke.key == "enter"
-                    && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.submit(false, window, cx);
-                }
-            }))
+            .key_context("PresetEditor")
+            .on_action(
+                cx.listener(|this, _: &SavePreset, window, cx| this.submit(false, window, cx)),
+            )
+            .when(cfg!(not(target_family = "wasm")), |s| {
+                s.child(
+                    div()
+                        .text_color(rgb(p.sub))
+                        .text_size(px(13.))
+                        .child("指令名称"),
+                )
+            })
             .child(
                 h_flex()
                     .gap(px(9.))
-                    .child(div().min_w_0().flex_1().child(
-                        Input::new(&self.name).aria_label("指令名称").prefix(icon(
-                            IconName::Bookmark,
-                            15.,
-                            p.sub,
-                        )),
-                    ))
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            Input::new(&self.name)
+                                .aria_label("指令名称")
+                                .when(cfg!(target_family = "wasm"), |s| {
+                                    s.prefix(icon(IconName::Bookmark, 15., p.sub))
+                                }),
+                        ),
+                    )
                     .child(
                         tool("up", IconName::ArrowUp, "上移", p.sub)
                             .disabled(self.position == 0)
@@ -142,7 +170,7 @@ impl Render for Editor {
                 s.child(
                     div()
                         .text_size(px(13.))
-                        .text_color(rgb(0xdf5757))
+                        .text_color(rgb(p.error))
                         .child(error),
                 )
             })
@@ -155,7 +183,11 @@ impl Render for Editor {
                                 .small()
                                 .danger()
                                 .outline()
-                                .label("移除")
+                                .label(if cfg!(target_family = "wasm") {
+                                    "移除"
+                                } else {
+                                    "删除"
+                                })
                                 .on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.submit(true, window, cx)
@@ -173,7 +205,7 @@ impl Render for Editor {
                     .child(
                         Button::new("save")
                             .primary()
-                            .icon(IconName::Save)
+                            .when(cfg!(target_family = "wasm"), |s| s.icon(IconName::Save))
                             .label("保存")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit(false, window, cx)),

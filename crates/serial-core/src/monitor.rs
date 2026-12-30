@@ -13,12 +13,12 @@ pub struct ListDelta {
 
 #[derive(Default)]
 pub struct Monitor {
-    pub live: Trace,
+    live: Trace,
     counter_origin: [u64; 2],
     selection: Option<Selection>,
     frozen: Option<Trace>,
-    pub format: Format,
-    pub direction: Option<Direction>,
+    format: Format,
+    direction: Option<Direction>,
     needle: String,
     // Absolute row numbers stay valid when the oldest rows fall out of the ring.
     visible: VecDeque<usize>,

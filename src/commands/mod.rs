@@ -2,35 +2,41 @@ use crate::{
     preferences,
     ui::{Notice, feedback},
 };
-use gpui::{Context, EventEmitter, Window};
+use catalog::{Catalog, Tab};
+use gpui::{Context, Entity, EventEmitter, FocusHandle, Window};
+use gpui_kit::component::input::{InputEvent, InputState};
 use serial_core::{Command, Ending, Format};
-use std::collections::BTreeSet;
+use std::rc::Rc;
+mod catalog;
 
+#[cfg(not(target_family = "wasm"))]
+mod desktop;
 mod editor;
+#[cfg(target_family = "wasm")]
 mod view;
 
 pub enum LibraryEvent {
+    #[cfg(target_family = "wasm")]
     Add,
     Recall(Command),
     Send(Command),
-    Sequence(Option<Vec<Command>>),
-}
-
-enum Tab {
-    Saved,
-    History,
-    Sequence(BTreeSet<usize>),
+    Sequence(Option<Rc<[Command]>>),
 }
 
 pub struct CommandLibrary {
-    saved: Vec<Command>,
-    history: Vec<Command>,
-    tab: Tab,
+    catalog: Catalog,
+    focus: FocusHandle,
+    filter: Option<Entity<InputState>>,
+    #[cfg(not(target_family = "wasm"))]
+    composer: Option<Entity<crate::composer::Composer>>,
+    #[cfg(not(target_family = "wasm"))]
+    hovered: Option<usize>,
 }
 
 impl EventEmitter<LibraryEvent> for CommandLibrary {}
 impl EventEmitter<Notice> for CommandLibrary {}
 
+#[cfg(target_family = "wasm")]
 fn default_commands() -> Vec<Command> {
     vec![
         Command {
@@ -51,6 +57,42 @@ fn default_commands() -> Vec<Command> {
     ]
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn default_commands() -> Vec<Command> {
+    let at = |name: &str, text: &str| Command {
+        name: name.into(),
+        text: text.into(),
+        ending: Ending::CrLf,
+        ..Command::default()
+    };
+    vec![
+        at("读取传感器", "AT+SENSOR?"),
+        at("固件版本", "AT+GMR"),
+        at("查询网络状态", "AT+CWJAP?"),
+        Command {
+            name: "读取寄存器".into(),
+            text: "01 03 00 00 00 0A".into(),
+            format: Format::Hex,
+            ending: Ending::None,
+            checksum: serial_core::Checksum::Modbus,
+        },
+        at("设备复位", "AT+RST"),
+        at("查询 MAC 地址", "AT+CIPSTAMAC?"),
+    ]
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn desktop_examples_have_the_expected_wire_bytes() {
+    let examples = default_commands();
+    assert_eq!(examples.len(), 6);
+    assert_eq!(examples[0].bytes().unwrap(), b"AT+SENSOR?\r\n");
+    assert_eq!(
+        examples[3].bytes().unwrap(),
+        [1, 3, 0, 0, 0, 10, 0xC5, 0xCD]
+    );
+}
+
 impl CommandLibrary {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let saved = match preferences::load("commands") {
@@ -61,20 +103,51 @@ impl CommandLibrary {
             }
         };
         Self {
-            saved,
-            history: Vec::new(),
-            tab: Tab::Saved,
+            focus: cx.focus_handle(),
+            catalog: Catalog {
+                saved: Rc::new(saved),
+                ..Default::default()
+            },
+            filter: None,
+            #[cfg(not(target_family = "wasm"))]
+            composer: None,
+            #[cfg(not(target_family = "wasm"))]
+            hovered: None,
         }
     }
 
     pub fn remember(&mut self, cmd: &Command, cx: &mut Context<Self>) {
-        let mut command = cmd.clone();
-        command.name.clear();
-        self.history.retain(|old| old != &command);
-        self.history.insert(0, command);
-        self.history.truncate(50);
-        if matches!(self.tab, Tab::History) {
+        self.catalog.remember(cmd);
+        if matches!(self.catalog.tab, Tab::History) {
             cx.notify();
+        }
+    }
+
+    fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter.take().is_none() {
+            let field = crate::ui::controls::field_input("搜索名称或内容", "", window, cx);
+            cx.subscribe(&field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+            field.update(cx, |s, cx| s.focus(window, cx));
+            self.filter = Some(field);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn pick(&mut self, i: usize, items: &catalog::Rows, cx: &mut Context<Self>) {
+        if let Tab::Sequence(indices) = &mut self.catalog.tab {
+            if !indices.insert(i) {
+                indices.remove(&i);
+            }
+            self.publish_selection(cx);
+        } else {
+            cx.emit(LibraryEvent::Recall(items[i].clone()));
         }
     }
 
@@ -83,24 +156,33 @@ impl CommandLibrary {
     }
 
     pub fn end_sequence(&mut self, cx: &mut Context<Self>) {
-        self.tab = Tab::Saved;
+        self.catalog.tab = Tab::Saved;
         cx.notify();
     }
 
     fn publish_selection(&self, cx: &mut Context<Self>) {
-        let selection = match &self.tab {
-            Tab::Sequence(indices) => {
-                Some(indices.iter().map(|&i| self.saved[i].clone()).collect())
-            }
-            _ => None,
-        };
-        cx.emit(LibraryEvent::Sequence(selection));
+        if cfg!(target_family = "wasm") {
+            cx.emit(LibraryEvent::Sequence(self.catalog.selection()));
+        }
         cx.notify();
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        let sequence = matches!(self.tab, Tab::Sequence(_)) || matches!(tab, Tab::Sequence(_));
-        self.tab = tab;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.hovered = None;
+            if matches!(self.catalog.tab, Tab::History) != matches!(tab, Tab::History) {
+                self.filter = None;
+            }
+            if let Some(composer) = &self.composer
+                && composer.read(cx).batch_running()
+            {
+                composer.update(cx, |composer, cx| composer.stop_all(cx));
+            }
+        }
+        let sequence =
+            matches!(self.catalog.tab, Tab::Sequence(_)) || matches!(tab, Tab::Sequence(_));
+        self.catalog.tab = tab;
         if sequence {
             self.publish_selection(cx);
         } else {
@@ -115,19 +197,10 @@ impl CommandLibrary {
         updated: Option<Command>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let mut commands = self.saved.clone();
-        if let Some(index) = old {
-            commands.remove(index);
-        }
-        if let Some(cmd) = updated {
-            cmd.bytes()?;
-            if commands.contains(&cmd) {
-                return Err("指令已在列表中".into());
-            }
-            commands.insert(position, cmd);
-        }
+        let commands = self.catalog.edited(old, position, updated)?;
         preferences::save("commands", &commands)?;
-        self.saved = commands;
+        self.catalog.saved = Rc::new(commands);
+        self.filter = None;
         self.select_tab(Tab::Saved, cx);
         Ok(())
     }

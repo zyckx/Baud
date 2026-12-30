@@ -1,6 +1,11 @@
+pub mod choice;
 pub mod controls;
 pub mod frame_editor;
 pub mod icons;
+pub mod layout;
+#[cfg(not(target_family = "wasm"))]
+pub mod motion;
+pub mod shortcuts;
 pub mod theme;
 
 use gpui::{Anchor, Context, Entity, EventEmitter, Window};
@@ -28,22 +33,30 @@ pub fn watch_notices<T: 'static, U: EventEmitter<Notice> + 'static>(
     cx: &mut Context<T>,
 ) {
     cx.subscribe_in(source, window, |_, _, note: &Notice, window, cx| {
-        let toast = if note.error {
-            Notification::error(note.message.clone())
-        } else {
-            Notification::info(note.message.clone())
-        };
-        window.push_notification(
-            toast
-                .id::<Notice>()
-                .placement(Anchor::TopCenter)
-                .timeout(Some(std::time::Duration::from_secs(if note.error {
-                    4
-                } else {
-                    2
-                }))),
-            cx,
-        );
+        show_notice(note.message.clone(), note.error, window, cx)
     })
     .detach();
+}
+
+pub fn show_notice(message: String, error: bool, window: &mut Window, cx: &mut gpui::App) {
+    let toast = if error {
+        Notification::error(message)
+    } else {
+        Notification::info(message)
+    };
+    window.push_notification(
+        toast
+            .id::<Notice>()
+            .placement(if cfg!(target_family = "wasm") {
+                Anchor::TopCenter
+            } else {
+                Anchor::BottomCenter
+            })
+            .timeout(Some(std::time::Duration::from_secs(if error {
+                4
+            } else {
+                2
+            }))),
+        cx,
+    );
 }

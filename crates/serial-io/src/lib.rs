@@ -88,7 +88,7 @@ enum Request {
 pub enum Event {
     Open,
     Data(Direction, Vec<u8>),
-    Signal(Pin, bool, Result<(), String>),
+    Signal(Pin, Result<(), String>),
     Pins(Option<[bool; 4]>),
     Closed(Result<(), String>),
 }
@@ -170,12 +170,24 @@ pub fn connect(port: Port, config: Settings) -> Connection {
 }
 
 pub fn loopback() -> (Connection, impl Future<Output = ()>) {
+    local_link(true)
+}
+
+/// A local writer for the desktop simulator. Its device model supplies the responses.
+#[cfg(not(target_family = "wasm"))]
+pub fn simulator() -> (Connection, impl Future<Output = ()>) {
+    local_link(false)
+}
+
+fn local_link(echo: bool) -> (Connection, impl Future<Output = ()>) {
     let (link, commands, events) = channels();
     (link, async move {
         let _ = events.send(Event::Open).await;
         let hello = b"Hello, Baud!\r\n";
-        for dir in [Direction::Tx, Direction::Rx] {
-            let _ = events.send(Event::Data(dir, hello.to_vec())).await;
+        if echo {
+            for dir in [Direction::Tx, Direction::Rx] {
+                let _ = events.send(Event::Data(dir, hello.to_vec())).await;
+            }
         }
         while let Ok(command) = commands.recv().await {
             if commands.is_closed() {
@@ -188,7 +200,7 @@ pub fn loopback() -> (Connection, impl Future<Output = ()>) {
                     .send(Event::Data(Direction::Tx, data.clone()))
                     .await
                     .is_err()
-                    || events.send(Event::Data(Direction::Rx, data)).await.is_err()
+                    || (echo && events.send(Event::Data(Direction::Rx, data)).await.is_err())
                 {
                     return;
                 }

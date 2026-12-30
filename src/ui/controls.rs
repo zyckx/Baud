@@ -1,14 +1,12 @@
 use super::{icons::*, theme::*};
 use gpui::{
     App, Context, Div, ElementId, Entity, FontWeight, Role, Stateful, Window, div, prelude::*, px,
-    rgb, rgba,
+    rgb,
 };
 use gpui_kit::component::{
-    IndexPath,
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputState, TextareaState},
-    select::{Select, SelectState},
     v_flex,
 };
 use serial_core::Format;
@@ -18,14 +16,15 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>) ->
         .id(id)
         .role(Role::Button)
         .aria_label(label)
+        .focusable()
         .tab_stop(true)
         .justify_center()
         .flex_shrink_0()
         .gap(px(7.))
-        .rounded(px(7.))
+        .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .whitespace_nowrap()
-        .focus_visible(|s| s.border_1().border_color(rgb(0x35bfae)))
+        .focus_visible(|s| s.border_1().border_color(rgb(BRAND)))
 }
 
 pub fn tool(id: &'static str, path: IconName, label: &'static str, color: u32) -> Button {
@@ -33,7 +32,7 @@ pub fn tool(id: &'static str, path: IconName, label: &'static str, color: u32) -
         .ghost()
         .w(px(30.))
         .h(px(30.))
-        .rounded(px(7.))
+        .rounded(px(CONTROL_RADIUS))
         .icon(icon(path, 17., color))
         .accessibility_label(label)
         .tooltip(label)
@@ -63,13 +62,13 @@ pub fn heading(path: IconName, title: &'static str, p: Palette) -> Div {
         .child(title)
 }
 
+#[cfg(target_family = "wasm")]
 pub fn panel(p: Palette) -> Div {
     v_flex()
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(12.))
-        .shadow_sm()
+        .rounded(px(PANEL_RADIUS))
 }
 
 pub fn field(label: &'static str, control: impl IntoElement, p: Palette) -> Div {
@@ -81,10 +80,11 @@ pub fn field(label: &'static str, control: impl IntoElement, p: Palette) -> Div 
         .child(control)
 }
 
+#[cfg(target_family = "wasm")]
 pub fn input_box(p: Palette) -> Div {
     h_flex()
         .h(px(34.))
-        .rounded(px(7.))
+        .rounded(px(CONTROL_RADIUS))
         .border_1()
         .border_color(rgb(p.input))
         .bg(rgb(p.surface))
@@ -120,18 +120,6 @@ pub fn text_input<T: 'static>(
     })
 }
 
-pub type Choice = Entity<SelectState<Vec<&'static str>>>;
-pub fn choice(items: Vec<&'static str>, row: usize, window: &mut Window, cx: &mut App) -> Choice {
-    cx.new(|cx| SelectState::new(items, Some(IndexPath::new(row)), window, cx))
-}
-pub fn select(state: &Choice, label: &'static str, enabled: bool) -> Select<Vec<&'static str>> {
-    Select::new(state)
-        .accessibility_label(label)
-        .w_full()
-        .h(px(34.))
-        .disabled(!enabled)
-}
-
 pub fn format_switch<T: 'static>(
     current: Format,
     monitor: bool,
@@ -144,21 +132,14 @@ pub fn format_switch<T: 'static>(
         "input-format"
     };
     let p = palette(cx);
-    let base = if monitor { 0x213143 } else { p.soft };
     h_flex()
         .gap(px(2.))
         .p(px(3.))
-        .rounded(px(8.))
-        .bg(rgb(base))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(rgb(p.soft))
         .flex_shrink_0()
         .children(Format::ALL.into_iter().enumerate().map(|(i, mode)| {
             let active = mode == current;
-            let (fg, bg) = match (monitor, active) {
-                (true, true) => (INK, 0x3a4d62),
-                (true, false) => (DIM, base),
-                (false, true) => (p.active, p.surface),
-                (false, false) => (p.sub, base),
-            };
             button(
                 (id, i),
                 format!("{} {}", if monitor { "显示" } else { "发送" }, mode.label()),
@@ -166,14 +147,16 @@ pub fn format_switch<T: 'static>(
             .aria_selected(active)
             .w(px(if i == 0 { 53. } else { 41. }))
             .h(px(24.))
-            .rounded(px(5.))
+            .rounded(px(3.))
             .font_family("IBM Plex Sans")
             .text_size(px(12.))
-            .text_color(rgb(fg))
-            .bg(rgb(bg))
+            .text_color(rgb(if active { p.active } else { p.sub }))
+            .bg(rgb(if active { p.surface } else { p.soft }))
             .font_weight(FontWeight::SEMIBOLD)
-            .when(!active, |s| s.hover(|s| s.bg(rgba(0x93a7be22))))
+            .when(!active, |s| s.hover(|s| s.bg(rgb(p.wash))))
             .child(mode.label())
-            .on_click(cx.listener(move |this, _, window, cx| change(this, mode, window, cx)))
+            .when(!active, |s| {
+                s.on_click(cx.listener(move |this, _, window, cx| change(this, mode, window, cx)))
+            })
         }))
 }
