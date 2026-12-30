@@ -17,6 +17,8 @@ pub struct Preferences {
     #[cfg(not(target_family = "wasm"))]
     pub auto_updates: bool,
     #[cfg(not(target_family = "wasm"))]
+    pub auto_download: bool,
+    #[cfg(not(target_family = "wasm"))]
     pub last_update_check: i64,
     #[cfg(not(target_family = "wasm"))]
     pub bars: std::collections::BTreeMap<String, Vec<ToolSlot>>,
@@ -45,6 +47,8 @@ impl Default for Preferences {
             wrap: true,
             #[cfg(not(target_family = "wasm"))]
             auto_updates: false,
+            #[cfg(not(target_family = "wasm"))]
+            auto_download: false,
             #[cfg(not(target_family = "wasm"))]
             last_update_check: 0,
             #[cfg(not(target_family = "wasm"))]

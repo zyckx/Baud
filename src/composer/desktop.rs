@@ -48,6 +48,10 @@ impl Composer {
         cx.notify();
     }
 
+    pub(crate) fn sending(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub(crate) fn stop_all(&mut self, cx: &mut Context<Self>) {
         if self.job.is_some() {
             self.stop();

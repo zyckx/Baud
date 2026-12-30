@@ -188,8 +188,33 @@ impl Workspace {
             })
             .child(self.visible_tools(cx))
             .child(
-                tool("preferences", IconName::Settings, "偏好设置", p.sub)
-                    .on_click(cx.listener(|this, _, w, cx| this.settings(w, cx))),
+                div()
+                    .relative()
+                    .child(
+                        tool("preferences", IconName::Settings, "偏好设置", p.sub)
+                            .on_click(cx.listener(|this, _, w, cx| this.settings(w, cx))),
+                    )
+                    .when(
+                        matches!(
+                            self.desktop.update,
+                            Status::Available(_) | Status::Downloading { .. } | Status::Ready(_)
+                        ),
+                        |s| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .top(px(2.))
+                                    .right(px(2.))
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(rgb(if matches!(self.desktop.update, Status::Ready(_)) {
+                                        p.green
+                                    } else {
+                                        p.active
+                                    })),
+                            )
+                        },
+                    ),
             )
             .child(self.customize(cx));
         TitleBar::new()
@@ -386,15 +411,20 @@ impl Workspace {
                 crate::ui::motion::menu(menu)
             })
     }
-    fn settings(&self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn settings(&self, w: &mut Window, cx: &mut Context<Self>) {
         let owner = cx.entity();
-        w.open_dialog(cx, move |dialog, _, cx| {
+        w.open_dialog(cx, move |dialog, window, cx| {
             let p = palette(cx);
             let prefs = cx.global::<Preferences>();
             let row = |label: &'static str| {
                 h_flex()
                     .w_full()
-                    .h(px(49.))
+                    .h(px(if window.viewport_size().height < px(660.) {
+                        38.
+                    } else {
+                        45.
+                    }))
+                    .flex_shrink_0()
                     .border_b_1()
                     .border_color(rgb(p.line))
                     .text_size(px(14.))
@@ -402,7 +432,7 @@ impl Workspace {
                     .child(spacer())
             };
             let mut body = v_flex();
-            let flags: [Toggle; 5] = [
+            let flags: [Toggle; 6] = [
                 ("深色主题", prefs.dark, |p, v| p.dark = v),
                 ("界面动效", prefs.motion, |p, v| p.motion = v),
                 ("显示时间戳", prefs.show_time, |p, v| p.show_time = v),
@@ -412,15 +442,21 @@ impl Workspace {
                 ("自动检查更新", prefs.auto_updates, |p, v| {
                     p.auto_updates = v
                 }),
+                ("自动下载更新", prefs.auto_download, |p, v| {
+                    p.auto_download = v
+                }),
             ];
             for (i, (label, on, set)) in flags.into_iter().enumerate() {
                 let target = owner.clone();
                 body = body.child(
-                    row(label).child(Switch::new(("setting", i)).checked(on).on_click(
-                        move |on, w, cx| {
-                            target.update(cx, |v, cx| v.preference(w, cx, |p| set(p, *on)))
-                        },
-                    )),
+                    row(label).child(
+                        Switch::new(("setting", i))
+                            .checked(on)
+                            .disabled(i == 5 && !prefs.auto_updates)
+                            .on_click(move |on, w, cx| {
+                                target.update(cx, |v, cx| v.preference(w, cx, |p| set(p, *on)))
+                            }),
+                    ),
                 );
                 if i == 1 {
                     let mut line = row("日志字号");
@@ -448,12 +484,33 @@ impl Workspace {
                 }
             }
             let update = &owner.read(cx).desktop.update;
+            let mb = |n: u64| n as f64 / 1048576.;
             let (label, status) = match update {
                 Status::Idle => ("检查更新", String::new()),
                 Status::Checking => ("检查中…", String::new()),
                 Status::Current => ("检查更新", "已是最新版本".into()),
-                Status::Available(version, _) => ("下载更新", format!("新版 v{version}")),
-                Status::Failed => ("重试", "检查失败".into()),
+                Status::Available(offer) => (
+                    "立即更新",
+                    format!("v{} · {:.1} MB", offer.version, mb(offer.size())),
+                ),
+                Status::Downloading {
+                    received,
+                    total,
+                    verifying,
+                    ..
+                } => (
+                    "取消",
+                    if *verifying {
+                        "正在校验…".into()
+                    } else if *total == 0 {
+                        "准备下载…".into()
+                    } else {
+                        format!("{:.1} / {:.1} MB", mb(*received), mb(*total))
+                    },
+                ),
+                Status::Ready(ready) => ("重启更新", format!("v{} 已就绪", ready.version)),
+                Status::Preparing => ("准备中…", "正在检查更新包".into()),
+                Status::Failed(_) => ("重试", "更新失败".into()),
             };
             let target = owner.clone();
             let build = if crate::platform::portable_dir().is_some() {
@@ -466,30 +523,99 @@ impl Workspace {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(p.sub))
-                            .mr(px(10.))
+                            .text_color(rgb(if matches!(update, Status::Ready(_)) {
+                                p.green
+                            } else {
+                                p.sub
+                            }))
+                            .mr(px(8.))
                             .child(status),
                     )
                     .child(
                         Button::new("check-update")
-                            .outline()
+                            .when(
+                                matches!(update, Status::Available(_) | Status::Ready(_)),
+                                |b| b.primary(),
+                            )
+                            .when(
+                                !matches!(update, Status::Available(_) | Status::Ready(_)),
+                                |b| b.outline(),
+                            )
                             .h(px(29.))
                             .label(label)
-                            .disabled(matches!(update, Status::Checking))
+                            .disabled(matches!(update, Status::Checking | Status::Preparing))
                             .on_click(move |_, w, cx| {
-                                target.update(cx, |v, cx| match &v.desktop.update {
-                                    Status::Available(_, url) => cx.open_url(url),
-                                    _ => v.check_update(true, w, cx),
-                                })
+                                target.update(cx, |v, cx| v.update_action(w, cx))
                             }),
                     ),
             );
+            match update {
+                Status::Available(offer) if !offer.notes.is_empty() => {
+                    body = body.child(
+                        div()
+                            .id("update-notes")
+                            .overflow_y_scroll()
+                            .max_h(px(105.))
+                            .flex_shrink_0()
+                            .mt(px(8.))
+                            .p(px(9.))
+                            .bg(rgb(p.soft))
+                            .text_color(rgb(p.sub))
+                            .text_size(px(13.))
+                            .line_height(px(21.))
+                            .child(offer.notes.clone()),
+                    );
+                }
+                Status::Downloading {
+                    received,
+                    total,
+                    offer,
+                    ..
+                } => {
+                    let fraction = *received as f32 / (*total).max(1) as f32;
+                    body = body
+                        .child(
+                            h_flex()
+                                .mt(px(9.))
+                                .text_color(rgb(p.sub))
+                                .text_size(px(12.))
+                                .justify_between()
+                                .child(format!("下载 v{}", offer.version))
+                                .child(format!("{:.0}%", fraction * 100.)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.))
+                                .flex_shrink_0()
+                                .mt(px(6.))
+                                .bg(rgb(p.line))
+                                .child(
+                                    div().h_full().w(gpui::relative(fraction)).bg(rgb(p.active)),
+                                ),
+                        );
+                }
+                Status::Failed(error) => {
+                    body = body.child(
+                        div()
+                            .mt(px(8.))
+                            .text_color(rgb(p.error))
+                            .text_size(px(13.))
+                            .child(error.clone()),
+                    );
+                }
+                _ => {}
+            }
             dialog
                 .title("偏好设置")
                 .width(px(442.))
                 .centered()
                 .entrance(crate::ui::motion::dialog(cx))
-                .child(body)
+                .child(
+                    body.id("preference-rows")
+                        .max_h((window.viewport_size().height - px(160.)).min(px(520.)))
+                        .overflow_y_scroll(),
+                )
                 .child(
                     h_flex()
                         .mt(px(12.))

@@ -246,7 +246,7 @@ impl FlashView {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.runner.is_some() || self.importing || self.detecting || self.scanning
     }
 

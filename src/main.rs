@@ -13,6 +13,8 @@ mod platform;
 mod preferences;
 mod session;
 mod ui;
+#[cfg(not(target_family = "wasm"))]
+mod updater;
 mod workspace;
 
 use gpui::{
@@ -25,6 +27,13 @@ use workspace::Workspace;
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    if let Some(result) = updater::helper() {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     run(gpui_kit::application());
 }
 
@@ -87,6 +96,8 @@ fn run(app: Application) {
             cx,
             |window, cx| {
                 let workspace = cx.new(|cx| Workspace::new(window, cx));
+                #[cfg(not(target_family = "wasm"))]
+                window.on_next_frame(updater::started);
                 #[cfg(target_family = "wasm")]
                 window.on_next_frame(|_, _| platform::ready());
                 workspace

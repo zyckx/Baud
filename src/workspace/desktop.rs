@@ -18,6 +18,7 @@ pub(super) struct Desktop {
     pub side: bool,
     pub bar_open: bool,
     pub update: super::updates::Status,
+    pub retry_update: Option<std::time::Instant>,
     split: Option<(f32, f32)>,
 }
 impl Desktop {
@@ -103,6 +104,7 @@ impl Desktop {
             side: true,
             bar_open: false,
             update: super::updates::Status::Idle,
+            retry_update: None,
             split: None,
         }
     }

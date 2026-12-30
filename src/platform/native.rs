@@ -11,22 +11,23 @@ pub fn clock() -> String {
         .to_string()
 }
 
+pub fn portable_root(exe: &std::path::Path) -> Option<&std::path::Path> {
+    let folder = exe.parent()?;
+    #[cfg(target_os = "macos")]
+    let folder = if folder.ends_with("Contents/MacOS") {
+        folder.ancestors().nth(3)?
+    } else {
+        folder
+    };
+    folder.join("Baud.portable").is_file().then_some(folder)
+}
+
 pub fn portable_dir() -> Option<&'static std::path::Path> {
     static PORTABLE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PORTABLE
         .get_or_init(|| {
             let exe = std::env::current_exe().ok()?;
-            let folder = exe.parent()?;
-            #[cfg(target_os = "macos")]
-            let folder = if folder.ends_with("Contents/MacOS") {
-                folder.ancestors().nth(3)?
-            } else {
-                folder
-            };
-            folder
-                .join("Baud.portable")
-                .is_file()
-                .then(|| folder.join("data"))
+            Some(portable_root(&exe)?.join("data"))
         })
         .as_deref()
 }
