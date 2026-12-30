@@ -1,10 +1,15 @@
 import { chromium } from "playwright-core";
 import { run } from "./web/fixture.mjs";
-import { liveMonitor, portAndLayout } from "./web/monitor.mjs";
-import { timedAndSequential, binaryTransfer } from "./web/sender.mjs";
-import { commandPersistence, offlineLoopback, selectionReplacement } from "./web/commands.mjs";
+import { liveMonitor, logSelection, portAndLayout, searchRestoresScroll } from "./web/monitor.mjs";
+import { timedAndSequential, collapsedComposer, binaryTransfer } from "./web/sender.mjs";
+import { commandPersistence, filteredCommands, offlineLoopback, selectionReplacement } from "./web/commands.mjs";
+import { duplexAndControlLines, chooserAndDrawer } from "./web/session.mjs";
 
-const scenarios = [liveMonitor, portAndLayout, timedAndSequential, binaryTransfer, commandPersistence, offlineLoopback, selectionReplacement];
+const scenarios = [
+  liveMonitor, logSelection, searchRestoresScroll, portAndLayout, duplexAndControlLines, chooserAndDrawer,
+  timedAndSequential, collapsedComposer, binaryTransfer, commandPersistence, filteredCommands,
+  offlineLoopback, selectionReplacement,
+];
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   for (const scenario of scenarios) {

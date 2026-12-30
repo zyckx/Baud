@@ -11,6 +11,8 @@ export const controls = {
   find: [1036, 98], pause: [1072, 98], time: [1108, 98], copy: [1171, 98],
   export: [1201, 98], txt: [1100, 142], bin: [1100, 174], clear: [1233, 98],
   batch: [229, 517], add: [263, 518], history: [142, 519], library: [72, 516],
+  filterCommands: [195, 518], commandQuery: [123, 562], pickMatches: [232, 596],
+  saveDraft: [933, 610], foldComposer: [1042, 773], copySelection: [1150, 545], nextHit: [1198, 140],
   theme: [1203, 26], loop: [1129, 27], closeSource: [1203, 624],
 };
 
@@ -23,17 +25,26 @@ function simulateDevice() {
     getInfo: () => ({ usbVendorId: 0xcafe, usbProductId: 0x5050 }),
     async open(options) {
       probe.opens.push(options);
-      this.readable = new ReadableStream({ start(ctrl) { probe.rx = ctrl; } });
+      let receiver;
+      this.readable = new ReadableStream({
+        start(ctrl) { receiver = probe.rx = ctrl; },
+        cancel() { receiver = null; },
+      });
       this.writable = new WritableStream({
         async write(bytes) {
           probe.sent.push([...bytes]);
           probe.times.push(performance.now());
           if (probe.delay) await new Promise(resolve => setTimeout(resolve, probe.delay));
-          probe.rx.enqueue(bytes);
+          if (probe.holdWrite || probe.sent.length === probe.holdAt) {
+            await new Promise(resolve => { probe.releaseWrite = resolve; });
+          }
+          // Model a response after the driver has acknowledged the write.
+          setTimeout(() => receiver?.enqueue(bytes), 0);
         }
       });
     },
     async setSignals(values) {
+      if (probe.holdPin) await new Promise(resolve => { probe.releasePin = resolve; });
       if (probe.pinError) throw new Error("Unsupported control line");
       probe.signals.push(values);
     },
@@ -52,6 +63,7 @@ function simulateDevice() {
       async requestPort() {
         probe.active = navigator.userActivation.isActive;
         probe.choices++;
+        if (probe.holdChoice) await new Promise(resolve => { probe.releaseChoice = resolve; });
         if (probe.cancel) throw new DOMException("cancel", "NotFoundError");
         return port;
       }
@@ -120,8 +132,9 @@ export async function run(browser, scenario, base) {
     assert.deepEqual(errors, []);
     console.log("PASS", scenario.name);
   } catch (error) {
-    console.error("FAIL", scenario.name, errors);
-    await page.screenshot({ path: "output/playwright/failure.png" });
+    console.error("FAIL", scenario.name, errors, error.message);
+    await page.screenshot({ path: "output/playwright/failure.png" })
+      .catch(capture => console.error("Screenshot failed", capture.message));
     throw error;
   } finally {
     await page.close();

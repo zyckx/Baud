@@ -53,6 +53,32 @@ export async function timedAndSequential({page, click, key, fill, until, connect
   assert.equal(await page.evaluate(() => probe.sent.length),count);
 }
 
+export async function collapsedComposer({page, click, key, fill, until, connect, wait}) {
+  await connect();
+  await fill("editor", "AT+READ?");
+  await key("Control+Shift+m");
+  await key("Control+Shift+m");
+  await key("Control+Enter");
+  await until(() => probe.sent.length === 1);
+  assert.equal(Buffer.from(await page.evaluate(() => probe.sent[0])).toString(), "AT+READ?");
+  await click("foldComposer");
+  await key("Control+Enter");
+  assert.equal(await page.evaluate(() => probe.sent.length), 1);
+  await fill("interval", "100");
+  await click("repeat");
+  await click("send");
+  await until(() => probe.sent.length >= 4);
+  await click("utf8");
+  const count = await page.evaluate(() => probe.sent.length);
+  await page.waitForFunction(before => probe.sent.length > before, count);
+  await key("Control+Shift+m");
+  await key("Control+Enter");
+  await wait(250);
+  const stopped = await page.evaluate(() => probe.sent.length);
+  await wait(550);
+  assert.equal(await page.evaluate(() => probe.sent.length), stopped);
+}
+
 export async function binaryTransfer({page, click, download, until, connect, painted, wait}) {
   await connect();
   const bytes = Buffer.from(Array.from({length:8205},(_,i) => (i*131)&255));
@@ -77,16 +103,18 @@ export async function binaryTransfer({page, click, download, until, connect, pai
 
   await click("closeSource");
   await click("clear");
-  await page.evaluate(() => { probe.sent=[]; probe.delay=110; });
+  await page.evaluate(() => { probe.sent=[]; probe.holdAt=2; });
   const large = Buffer.alloc(4096*50, 0x7e);
   await pick(large);
   assert.deepEqual(multiSelect, [false, false]);
   await click("send");
-  await until(() => probe.sent.length >= 2);
+  await until(() => !!probe.releaseWrite);
   await click("send");
+  await click("send");
+  await page.evaluate(() => probe.releaseWrite());
   await wait(350);
   const sent = await page.evaluate(() => probe.sent.length);
-  assert.ok(sent >= 2 && sent < 50);
+  assert.equal(sent, 2);
   await wait(500);
   assert.equal(await page.evaluate(() => probe.sent.length),sent);
   assert.deepEqual(await download("bin"), large.subarray(0, sent*4096));

@@ -36,11 +36,12 @@ export async function commandPersistence({page, click, fill, key, log, connect, 
   assert.deepEqual(await page.evaluate(() => probe.sent[1]), bytes);
   await click("logGbk");
   assert.ok((await log()).at(-1).endsWith("查询温度"));
-  await click("add");
+  await click("saveDraft");
   await wait(430);
   await page.keyboard.insertText("温度计");
   await key("Control+Enter");
   await until(() => JSON.parse(localStorage["serial-gpui.commands"]).length === 3);
+  assert.equal(await page.evaluate(() => probe.sent.length), 2);
   const saved = await presets();
   assert.equal(saved[0].name,"温度计");
   assert.equal(saved[0].format,"Gbk");
@@ -66,6 +67,32 @@ export async function commandPersistence({page, click, fill, key, log, connect, 
   assert.deepEqual(await page.evaluate(() => probe.sent[0]),bytes);
 }
 
+export async function filteredCommands({ page, connect, fill, click, key, until, painted }) {
+  await connect();
+  await fill("editor", "DRAFT");
+  await click("filterCommands");
+  await page.keyboard.insertText("gmr");
+  await painted();
+  await key("Control+Enter");
+  assert.deepEqual(await page.evaluate(() => probe.sent), []);
+  await key("Control+Enter");
+  await until(() => probe.sent.length === 1);
+  const gmr = [65, 84, 43, 71, 77, 82, 13, 10];
+  assert.deepEqual(await page.evaluate(() => probe.sent[0]), gmr);
+
+  await click("batch");
+  await fill("commandQuery", "fe");
+  await click("pickMatches");
+  await fill("commandQuery", "gmr");
+  await key("Enter");
+  await key("Escape");
+  assert.equal(await page.evaluate(() => probe.sent.length), 1);
+  await fill([405, 770], "100");
+  await click("send");
+  await until(() => probe.sent.length >= 3);
+  assert.deepEqual(await page.evaluate(() => probe.sent), [gmr, gmr, [170, 85, 1, 0, 254]]);
+}
+
 export async function offlineLoopback({page, click, log, key, wait}) {
   await page.evaluate(() => Object.defineProperty(navigator,"serial",{value:undefined}));
   await click("connect");
@@ -77,6 +104,9 @@ export async function offlineLoopback({page, click, log, key, wait}) {
   await click("logHex");
   const history = await log();
   assert.equal(history.length,4);
+  const greeting = Buffer.from("Hello, Baud!\r\n").toString("hex").toUpperCase().match(/../g).join(" ");
+  assert.ok(history[0].endsWith("\tTX\t" + greeting));
+  assert.ok(history[1].endsWith("\tRX\t" + greeting));
   assert.ok(history[2].endsWith("\tTX\tAA 55 01 00 FE"));
   assert.ok(history[3].endsWith("\tRX\tAA 55 01 00 FE"));
   assert.equal(await page.evaluate(() => probe.choices),0);

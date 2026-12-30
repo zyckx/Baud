@@ -101,9 +101,13 @@ export async function portAndLayout({ page, click, key, fill, log, until, connec
   await page.setViewportSize({width:390,height:820});
   await wait(450);
   await click([267,24]);
-  await click([223,39]);
-  await wait(400);
-  await click([223,39]);
+  await wait(280);
+  await click([81,23]);
+  await until(() => JSON.parse(localStorage["serial-gpui.preferences"]).dark === false);
+  await click([81,23]);
+  await until(() => JSON.parse(localStorage["serial-gpui.preferences"]).dark === true);
+  await click([256,74]);
+  await click([256,74]);
   await key("Escape");
   await page.setViewportSize({width:1280,height:820});
   await wait(350);
@@ -117,4 +121,86 @@ export async function portAndLayout({ page, click, key, fill, log, until, connec
   await connect();
   assert.equal(await page.evaluate(() => probe.opens[0].baudRate), 9600);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage["serial-gpui.preferences"]).dark), true);
+}
+
+export async function logSelection({ page, connect, click, key, until, painted, log, wait }) {
+  await connect();
+  const data = "T:12\nSTATUS ready\nT:13\nSTATUS online\nT:14\n";
+  await page.evaluate(text => probe.rx.enqueue(new TextEncoder().encode(text)), data);
+  await painted();
+  const expected = await log();
+  assert.equal(expected.length, 5);
+  const checkCopy = async (rows, keyboard = true) => {
+    await page.evaluate(() => { probe.copy = ""; });
+    if (keyboard) await key("Control+c");
+    else await click("copySelection");
+    await until(() => probe.copy.length > 0);
+    assert.equal(await page.evaluate(() => probe.copy), rows.join("\n") + "\n");
+  };
+  await click([531, 147]);
+  await checkCopy(expected.slice(0, 1));
+  await key("Control+Shift+c");
+  assert.equal(await page.evaluate(() => probe.copy), expected.join("\n") + "\n");
+  await key("Shift+ArrowDown");
+  await checkCopy(expected.slice(0, 2));
+  await page.keyboard.down("Shift");
+  await click([514, 235]);
+  await page.keyboard.up("Shift");
+  await checkCopy(expected.slice(0, 4));
+  await key("Control+a");
+  await checkCopy(expected);
+  await key("Escape");
+  await key("Control+f");
+  await page.keyboard.insertText("T:");
+  await wait(130);
+  await key("Enter");
+  await key("Shift+Enter");
+  await checkCopy(expected.slice(-1), false);
+  await click("nextHit");
+  await checkCopy(expected.slice(0, 1), false);
+  assert.deepEqual(await log(), expected.filter((_, i) => i % 2 === 0));
+  assert.deepEqual(await page.evaluate(() => probe.sent), []);
+}
+
+export async function searchRestoresScroll({ page, connect, click, key, until, wait, painted }) {
+  await connect();
+  const append = async (from, length) => {
+    await page.evaluate(([from, length]) => {
+      const rows = Array.from({ length }, (_, i) => "SAMPLE-" + (from + i) + "\n");
+      probe.rx.enqueue(new TextEncoder().encode(rows.join("")));
+    }, [from, length]);
+    await painted();
+  };
+  const readAt = async y => {
+    await page.evaluate(() => { probe.copy = ""; });
+    await click([570, y]);
+    await key("Control+c");
+    await until(() => probe.copy.length > 0);
+    return page.evaluate(() => probe.copy);
+  };
+  const findFirst = async () => {
+    await key("Control+f");
+    await page.keyboard.insertText("SAMPLE-");
+    await painted();
+    await key("Enter");
+  };
+  await append(0, 250);
+  await findFirst();
+  await key("Escape");
+  await append(250, 50);
+  assert.match(await readAt(509), /SAMPLE-299\n$/);
+
+  await click("clear");
+  await click([1139, 99]);
+  await append(0, 10000);
+  await wait(450);
+  await page.mouse.move(560, 260);
+  await page.mouse.wheel(0, -1250);
+  await wait(250);
+  const before = await readAt(330);
+  await findFirst();
+  await append(10000, 170);
+  await key("Escape");
+  await painted();
+  assert.equal(await readAt(330), before);
 }
