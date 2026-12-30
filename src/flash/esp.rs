@@ -8,7 +8,6 @@ use espflash::{
 use serialport::{SerialPortType, UsbPortInfo};
 
 use super::{
-    MODELS,
     firmware::size,
     program::{Job, Reporter, Segment, Stage},
 };
@@ -217,11 +216,7 @@ pub(super) fn flash(job: &Job, report: &Reporter) -> Result<(), String> {
     let chip = CHIPS[job.model];
     let mut flasher = connect(&job.port, job.baud, Some(chip), job.verify)?;
     let (model, capacity) = identify(&mut flasher)?;
-    report.log(format!(
-        "已连接 {} · Flash {}",
-        MODELS[model],
-        size(capacity)
-    ));
+    report.detected(model, capacity);
     let blocks = plan(&job.segments, capacity, chip.stub_flash_write_size())?;
     if job.erase_all {
         report.check()?;

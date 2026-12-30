@@ -37,6 +37,7 @@ pub(super) enum Stage {
 }
 
 pub(super) enum Event {
+    Detected(usize, u64),
     Stage(Stage),
     Progress(u64),
     Log(String),
@@ -60,6 +61,9 @@ pub(super) fn channel() -> (Reporter, async_channel::Receiver<Event>) {
 }
 
 impl Reporter {
+    pub fn detected(&self, model: usize, capacity: u64) {
+        let _ = self.tx.try_send(Event::Detected(model, capacity));
+    }
     pub fn log(&self, summary: impl Into<String>) {
         let _ = self.tx.try_send(Event::Log(summary.into()));
     }
@@ -255,6 +259,14 @@ impl FlashView {
                 if this
                     .update(cx, |view, cx| {
                         match event {
+                            Event::Detected(model, capacity) => {
+                                view.detected = Some((model, capacity));
+                                view.check_layout();
+                                view.write(
+                                    "INFO",
+                                    format!("已连接 {} · Flash {}", MODELS[model], size(capacity)),
+                                );
+                            }
                             Event::Log(line) => view.write("INFO", line),
                             Event::Stage(stage) if view.phase != Stage::Stopping => {
                                 if let Stage::Writing(i) = stage {
@@ -344,6 +356,15 @@ impl FlashView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capacity_reaches_the_view_before_writing() {
+        let (report, rx) = channel();
+        report.detected(0, 16 << 20);
+        report.stage(Stage::Writing(0));
+        assert!(matches!(rx.try_recv(), Ok(Event::Detected(0, 16_777_216))));
+        assert!(matches!(rx.try_recv(), Ok(Event::Stage(Stage::Writing(0)))));
+    }
+
     #[test]
     fn closing_view_or_stopping_cancels_the_worker() {
         let (report, rx) = channel();

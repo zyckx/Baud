@@ -365,12 +365,16 @@ impl FlashView {
         .detach();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn check_layout(&mut self) {
         self.layout = Layout::check(
             self.current().model,
             self.capacity(),
             self.current().files.iter().map(|entry| &entry.file),
         );
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.check_layout();
         self.phase = Phase::Ready;
         self.progress = 0.;
         cx.notify();
