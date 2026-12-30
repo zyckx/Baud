@@ -79,16 +79,17 @@ export async function collapsedComposer({page, click, key, fill, until, connect,
   assert.equal(await page.evaluate(() => probe.sent.length), stopped);
 }
 
-export async function binaryTransfer({page, click, download, until, connect, painted, wait}) {
-  await connect();
+export async function binaryTransfer({page, click, download, until, connect, painted, wait, hover}) {
   const bytes = Buffer.from(Array.from({length:8205},(_,i) => (i*131)&255));
   // Keep interception active between picks so Chromium never opens an unhandled dialog.
   const multiSelect = [];
   page.on("filechooser", chooser => multiSelect.push(chooser.isMultiple()));
+  await connect();
   const pick = async buffer => {
-    const selecting = page.waitForEvent("filechooser");
-    await click("file");
-    await (await selecting).setFiles({name:"传输验证.bin",mimeType:"application/octet-stream",buffer});
+    // Let the canvas paint the button before sending the user gesture that opens the picker.
+    await hover("file");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click("file")]);
+    await chooser.setFiles({name:"传输验证.bin",mimeType:"application/octet-stream",buffer});
     await painted();
   };
   await pick(bytes);

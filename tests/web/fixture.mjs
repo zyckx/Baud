@@ -91,6 +91,10 @@ export async function run(browser, scenario, base) {
     await page.waitForSelector("#loading", { state: "detached" });
     await painted();
   }
+  async function hover(target) {
+    await page.mouse.move(...controls[target]);
+    await painted();
+  }
   async function click(target) {
     const [x, y] = Array.isArray(target) ? target : controls[target];
     await page.mouse.click(x, y);
@@ -128,7 +132,7 @@ export async function run(browser, scenario, base) {
   try {
     await page.goto(base);
     await ready();
-    await scenario({ page, ready, painted, click, fill, key, download, log, wait, until, connect });
+    await scenario({ page, ready, painted, hover, click, fill, key, download, log, wait, until, connect });
     assert.deepEqual(errors, []);
     console.log("PASS", scenario.name);
   } catch (error) {
